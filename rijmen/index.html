@@ -270,13 +270,17 @@ const zoekSleutel = (w) => onthoud("sleutel", w, () => {
 const bekend = (w) => onthoud("bekend", w, () => rijen("SELECT 1 FROM woord WHERE woord = ? AND herkomst < 2", [w]).length > 0);
 const klankVan = (w) => onthoud("klank", w, () => rijen("SELECT k.klank FROM woord w JOIN klank k ON k.id = w.klank WHERE w.woord = ?", [w])[0]?.[0]);
 
-const RIJM = `FROM woord a JOIN woord b ON b.klank = a.klank AND b.id <> a.id
-  WHERE a.woord = ? AND coalesce(b.stam, b.id) <> coalesce(a.stam, a.id)`;
-const rijmlijst = (w, max) => onthoud("lijst", w + "\u0000" + max, () => rijen(`SELECT coalesce(b.lettergrepen, 0), b.woord ${RIJM}
+// Samenstellingen met het woord zelf (jaarvergadering bij vergadering, veranderen bij anderen)
+// staan apart in samenLijst: die komen helemaal achteraan, na het aanvullen en het slappe rijm.
+const RIJM = (op) => `FROM woord a JOIN woord b ON b.klank = a.klank AND b.id <> a.id
+  WHERE a.woord = ? AND coalesce(b.stam, b.id) ${op} coalesce(a.stam, a.id)`;
+const lijstMet = (op, w, max) => max > 0 ? onthoud("lijst" + op, w + "\u0000" + max, () => rijen(`SELECT coalesce(b.lettergrepen, 0), b.woord ${RIJM(op)}
     ORDER BY b.herkomst = 2, b.engels AND coalesce(b.rang, 999999) > 20000,
              b.rang IS NULL, b.rang, b.woord
-    LIMIT ?`, [w, max]));
-const aantalRijm = (w) => onthoud("aantal", w, () => rijen(`SELECT count(*) ${RIJM}`, [w])[0][0]);
+    LIMIT ?`, [w, max])) : [];
+const aantalMet = (op, w) => onthoud("aantal" + op, w, () => rijen(`SELECT count(*) ${RIJM(op)}`, [w])[0][0]);
+const rijmlijst = (w, max) => lijstMet("<>", w, max), samenLijst = (w, max) => lijstMet("=", w, max);
+const aantalRijm = (w) => aantalMet("<>", w), aantalSamen = (w) => aantalMet("=", w);
 
 // Slap rijm: woorden die rijmen op de onbeklemtoonde uitgang van een klank. houding (ɑudɪŋ)
 // rijmt slap op ding, ring en ontspring (ɪŋ), houdingen op dingen.
@@ -457,7 +461,8 @@ function groepen(lijst, past, gebruikt) {
 
 // Rijmwoorden bij het laatste woord van een regel, aangevuld tot het maximum: eerst via steeds
 // kortere laatste delen die in het woord hetzelfde klinken (spectrometer -> meter), dan met slap
-// rijm (houding -> ding), dat zonder eigen kopje achter de echte rijmwoorden komt.
+// rijm (houding -> ding), dat zonder eigen kopje achter de echte rijmwoorden komt, en daarna
+// samenstellingen met het woord zelf (veranderen bij anderen).
 function toonRijmen(doel, regel, past, gebruikt) {
   const deel = rijmdeel(regel);
   if (!deel) return;
@@ -480,9 +485,10 @@ function toonRijmen(doel, regel, past, gebruikt) {
     rest -= Math.min(n, rest);
   }
 
-  const totaal = eigen + aantalSlap(klank);
+  const slap = aantalSlap(klank), totaal = eigen + slap + aantalSamen(sleutel);
   doel.append(kop(sleutel === deel.woord ? naamVan(deel) : `${naamVan(deel)} (via ${sleutel})`, klank, totaal));
-  if (totaal) doel.append(groepen([...rijmlijst(sleutel, aantal), ...slapLijst(klank, rest)], past, gebruikt));
+  if (totaal) doel.append(groepen([...rijmlijst(sleutel, aantal), ...slapLijst(klank, rest),
+    ...samenLijst(sleutel, rest - Math.min(slap, rest))], past, gebruikt));
   else doel.append(el("p", "melding", "(geen eigen rijmwoorden)"));
   doel.append(...aangevuld);
 }
