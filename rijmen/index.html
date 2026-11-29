@@ -9,19 +9,19 @@
   :root {
     --bg: #fbfaf7; --tekst: #1d1c1a; --grijs: #8a857c; --zacht: #b7b2a8; --lijn: #e4e0d8;
     --vlak: #ffffff; --accent: #8a4b2a; --hover: #f1ebe2; --regel: #f4f0e8; --selectie: #ecd9c9;
-    --goed: #3d7a4a; --fout: #b0442f;
+    --goed: #3d7a4a; --fout: #b0442f; --cursor: #1f6fd6;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
       --bg: #171614; --tekst: #ece9e3; --grijs: #9a958b; --zacht: #5f5b54; --lijn: #34312c;
       --vlak: #1f1e1b; --accent: #e0a17c; --hover: #2a2824; --regel: #1f1d1a; --selectie: #4a3527;
-      --goed: #7fbf8c; --fout: #e88a76;
+      --goed: #7fbf8c; --fout: #e88a76; --cursor: #6aa5ff;
     }
   }
   :root[data-theme="dark"] {
     --bg: #171614; --tekst: #ece9e3; --grijs: #9a958b; --zacht: #5f5b54; --lijn: #34312c;
     --vlak: #1f1e1b; --accent: #e0a17c; --hover: #2a2824; --regel: #1f1d1a; --selectie: #4a3527;
-    --goed: #7fbf8c; --fout: #e88a76;
+    --goed: #7fbf8c; --fout: #e88a76; --cursor: #6aa5ff;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; background: var(--bg); color: var(--tekst); }
@@ -59,11 +59,14 @@
   #editor .cm-editor.cm-focused { outline: none; }
   #editor .cm-scroller { font-family: inherit; line-height: 1.75; overflow: visible; }
   /* Ruimte onder de laatste regel, zoals in Zed: je tekst hoeft niet helemaal onderaan te staan. */
-  #editor .cm-content { min-height: 60vh; padding: 0 0 50vh; caret-color: var(--accent); }
+  #editor .cm-content { min-height: 60vh; padding: 0 0 50vh; }
   #editor .cm-line { padding: 0 4px 0 8px; }
-  #editor .cm-cursor { border-left: 2px solid var(--accent); }
+  /* Cursor zoals in Sublime Text: blauw, iets dikker en zo hoog als de regel. Zonder focus (je
+     zit in de rijmwoorden of het zoekveld) blijft hij zichtbaar, zodat je ziet waar een woord komt. */
+  #editor .cm-cursor { border-left: 2px solid var(--cursor); margin-left: -1px; transform: scaleY(1.4); }
+  #editor .cm-editor:not(.cm-focused) .cm-cursor { display: block; }
   #editor .cm-activeLine { background: var(--regel); }
-  #editor .cm-content ::selection, #editor .cm-line::selection { background: var(--selectie); }
+  #editor .cm-selectionBackground { background: var(--selectie); }
   #editor .cm-placeholder { color: var(--zacht); }
   #editor .cm-gutters { background: transparent; border: 0; color: var(--zacht); }
   #editor .rijmgoot .cm-gutterElement {
@@ -210,7 +213,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js"></script>
 <script type="module">
 import {
-  EditorView, EditorState, StateEffect, keymap, gutter, GutterMarker, highlightActiveLine, placeholder,
+  EditorView, EditorState, StateEffect, keymap, gutter, GutterMarker, highlightActiveLine, placeholder, drawSelection,
   history, historyKeymap, defaultKeymap, undo, redo, undoDepth, redoDepth,
 } from "./editor.js";
 
@@ -552,6 +555,7 @@ const view = new EditorView({
       history(),
       keymap.of([{ key: "Mod-k", run: () => { openZoek(); return true; } }, ...defaultKeymap, ...historyKeymap]),
       EditorView.lineWrapping,
+      drawSelection(),
       EditorView.scrollMargins.of((v) => ({ bottom: 3 * v.defaultLineHeight })),  // cursor niet tegen de onderrand
       highlightActiveLine(),
       placeholder("Schrijf hier je liedje of gedicht. Een lege regel begint een nieuwe strofe."),
