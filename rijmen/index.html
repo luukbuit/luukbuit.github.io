@@ -116,8 +116,6 @@
   .kop .tal { color: var(--grijs); }
   .groep { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 4px; margin: 4px 0; }  /* smalle nummerkolom: weinig inspringen */
   .groep .n { color: var(--grijs); min-width: 1ch; font-variant-numeric: tabular-nums; padding-top: 3px; white-space: nowrap; }
-  .groep.past .n { color: var(--accent); font-weight: 700; }
-  .groep.past .woorden button { font-weight: 600; }
   .woorden { display: flex; flex-wrap: wrap; gap: 0 2px; }
   .woorden button {
     font: inherit; border: 0; background: none; color: var(--tekst); cursor: pointer;
@@ -315,19 +313,6 @@ function rijmdeel(regel) {
 }
 const naamVan = (d) => d.woord + (d.staart ? ` (${d.staart})` : "");
 
-// Lettergrepen van een regel: uit de uitspraak als het woord bekend is (deadline: 2), anders
-// op spelling (klinkergroepen, ij los, trema begint een nieuwe: po-ë-zie).
-function lettergrepen(regel) {
-  let t = 0;
-  for (const w of (regel.toLowerCase().match(/\p{L}[\p{L}'’]*/gu) || [])) {
-    t += onthoud("lg", w, () => {
-      const r = rijen("SELECT lettergrepen FROM woord WHERE woord = ? AND herkomst = 0 AND lettergrepen > 0", [w]);
-      return r.length ? r[0][0] : (w.match(/ij|[aeiouyéèêáóúàâ]+|[ëïüöä][aeiouy]*/g) || []).length;
-    });
-  }
-  return t;
-}
-
 // Een onbeklemtoonde uitgang (-ing, -lijk, -nis, -ig): daarlangs aanvullen of rijmen telt niet.
 const onbeklemtoond = (k) => /^(ɪŋ(s|ən|əs)?|lək(ə|ən|s)?|nɪs(ən)?|əx(ə|ən)?)$/.test(k);
 
@@ -360,7 +345,6 @@ function rijmt(a, b) {
   for (const [k, d] of deelKlanken(sb)) if (ka.has(k)) return "via " + (ka.get(k) !== sa ? ka.get(k) : d);
   return "nee";
 }
-const rijmtGoed = (u) => u === "ja" || u.startsWith("via ");
 
 // ---------------------------------------------------------------- strofen en schema
 
@@ -440,8 +424,8 @@ function kop(naam, klank, n) {
   return p;
 }
 
-// Rijmwoorden per aantal lettergrepen; de groep die in de maat past (past) is vet, met →.
-function groepen(lijst, past, gebruikt) {
+// Rijmwoorden per aantal lettergrepen.
+function groepen(lijst, gebruikt) {
   const per = new Map();
   for (const [lg, w] of lijst) {
     if (!per.has(lg)) per.set(lg, []);
@@ -449,7 +433,7 @@ function groepen(lijst, past, gebruikt) {
   }
   const frag = document.createDocumentFragment();
   for (const lg of [...per.keys()].sort((a, b) => a - b)) {
-    const g = el("div", lg === past ? "groep past" : "groep");
+    const g = el("div", "groep");
     g.append(el("span", "n", lg || "?"));
     const ws = el("div", "woorden");
     for (const w of per.get(lg)) ws.append(el("button", gebruikt.has(w) ? "gebruikt" : "", w));
@@ -463,7 +447,7 @@ function groepen(lijst, past, gebruikt) {
 // kortere laatste delen die in het woord hetzelfde klinken (spectrometer -> meter), dan met slap
 // rijm (houding -> ding), dat zonder eigen kopje achter de echte rijmwoorden komt, en daarna
 // samenstellingen met het woord zelf (veranderen bij anderen).
-function toonRijmen(doel, regel, past, gebruikt) {
+function toonRijmen(doel, regel, gebruikt) {
   const deel = rijmdeel(regel);
   if (!deel) return;
   const sleutel = zoekSleutel(deel.woord);
@@ -481,14 +465,14 @@ function toonRijmen(doel, regel, past, gebruikt) {
     const n = aantalRijm(d);
     if (!n) continue;
     gehad.add(dk);
-    aangevuld.push(kop(`aangevuld via ${d}`, dk, n), groepen(rijmlijst(d, rest), past, gebruikt));
+    aangevuld.push(kop(`aangevuld via ${d}`, dk, n), groepen(rijmlijst(d, rest), gebruikt));
     rest -= Math.min(n, rest);
   }
 
   const slap = aantalSlap(klank), totaal = eigen + slap + aantalSamen(sleutel);
   doel.append(kop(sleutel === deel.woord ? naamVan(deel) : `${naamVan(deel)} (via ${sleutel})`, klank, totaal));
   if (totaal) doel.append(groepen([...rijmlijst(sleutel, aantal), ...slapLijst(klank, rest),
-    ...samenLijst(sleutel, rest - Math.min(slap, rest))], past, gebruikt));
+    ...samenLijst(sleutel, rest - Math.min(slap, rest))], gebruikt));
   else doel.append(el("p", "melding", "(geen eigen rijmwoorden)"));
   doel.append(...aangevuld);
 }
@@ -504,7 +488,7 @@ function tekenPaneel() {
   // Zelf zoeken: het zoekveld gaat voor alles.
   const term = zoekterm();
   if (term) {
-    if (rijmdeel(term)) toonRijmen(paneel, term, 0, gebruikt);
+    if (rijmdeel(term)) toonRijmen(paneel, term, gebruikt);
     else paneel.append(el("p", "melding", "Typ een woord."));
     return;
   }
@@ -513,7 +497,7 @@ function tekenPaneel() {
   if (!sel.empty) {
     const gekozen = view.state.sliceDoc(sel.from, sel.to).trim();
     if (/^['’]?\p{L}[\p{L}'’-]*$/u.test(gekozen)) {
-      toonRijmen(paneel, gekozen, 0, gebruikt);
+      toonRijmen(paneel, gekozen, gebruikt);
       return;
     }
   }
@@ -521,22 +505,15 @@ function tekenPaneel() {
   const heeftTekst = !!rijmdeel(huidig);
   const j = partner(c.start, c.p);
 
-  // Moet deze regel ergens op rijmen: die regel, en de rijmwoorden daarbij. Ben je nog met de
-  // regel bezig (geschreven tot vóór het rijmwoord), dan is de groep met het aantal lettergrepen
-  // dat hem even lang maakt als zijn partner vet, met →.
+  // Moet deze regel ergens op rijmen: die regel, en de rijmwoorden daarbij.
   if (j >= 0) {
     paneel.append(el("p", "partner", regels[j]));
-    let past = 0;
-    if (heeftTekst && !rijmtGoed(rijmt(huidig, regels[j]))) {
-      const verschil = lettergrepen(regels[j]) - lettergrepen(huidig);
-      if (verschil >= 1) past = verschil;
-    }
-    toonRijmen(paneel, regels[j], past, gebruikt);
+    toonRijmen(paneel, regels[j], gebruikt);
   } else if (heeftTekst) {
-    toonRijmen(paneel, huidig, 0, gebruikt);  // nieuw rijm: alternatieven voor je eigen woord
+    toonRijmen(paneel, huidig, gebruikt);  // nieuw rijm: alternatieven voor je eigen woord
   } else if (!schema() && c.p > 1) {
     paneel.append(el("p", "partner", regels[c.i - 1]));
-    toonRijmen(paneel, regels[c.i - 1], 0, gebruikt);
+    toonRijmen(paneel, regels[c.i - 1], gebruikt);
   } else {
     paneel.append(el("p", "melding", "Schrijf een regel; hier verschijnen de rijmwoorden."));
   }
