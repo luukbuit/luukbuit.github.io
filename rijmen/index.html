@@ -219,12 +219,12 @@
   </details>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js"></script>
+<script src="sql-wasm.js?v=15034f63"></script>
 <script type="module">
 import {
   EditorView, EditorState, StateEffect, keymap, gutter, GutterMarker, highlightActiveLine, placeholder, drawSelection,
   history, historyKeymap, defaultKeymap, undo, redo, undoDepth, redoDepth,
-} from "./editor.js?v=17ed15d6";  // ?v=: npm run bouw zet hier de sha1 van editor.js, zodat de browser geen oude uit de cache gebruikt
+} from "./editor.js?v=17ed15d6";  // ?v=: npm run bouw zet hier (en bij sql-wasm) de sha1, zodat de browser geen oude uit de cache gebruikt
 
 // Dezelfde regels als rijmwatch.sh met --schema; zie de README.
 
@@ -693,7 +693,7 @@ async function laadDatabase() {
 
 try {
   const [SQL, data] = await Promise.all([
-    initSqlJs({ locateFile: (f) => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/${f}` }),
+    initSqlJs({ locateFile: () => "sql-wasm.wasm?v=04358656" }),
     laadDatabase(),
   ]);
   db = new SQL.Database(data);
