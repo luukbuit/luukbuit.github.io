@@ -58,7 +58,8 @@
   #editor .cm-editor { background: transparent; color: var(--tekst); font-size: 1.1rem; }
   #editor .cm-editor.cm-focused { outline: none; }
   #editor .cm-scroller { font-family: inherit; line-height: 1.75; overflow: visible; }
-  #editor .cm-content { min-height: 60vh; padding: 0; caret-color: var(--accent); }
+  /* Ruimte onder de laatste regel, zoals in Zed: je tekst hoeft niet helemaal onderaan te staan. */
+  #editor .cm-content { min-height: 60vh; padding: 0 0 50vh; caret-color: var(--accent); }
   #editor .cm-line { padding: 0 4px 0 8px; }
   #editor .cm-cursor { border-left: 2px solid var(--accent); }
   #editor .cm-activeLine { background: var(--regel); }
@@ -136,7 +137,7 @@
     #editor { flex: 1; min-height: 0; }
     #editor .cm-editor { height: 100%; font-size: 1.05rem; }
     #editor .cm-scroller { overflow: auto; }
-    #editor .cm-content { min-height: 0; padding-bottom: 24px; }
+    #editor .cm-content { min-height: 0; padding-bottom: calc(var(--vv-h, 100dvh) * 0.3); }
     #editor .rijmgoot .cm-gutterElement { line-height: calc(1.05rem * 1.75); }
     #editor .cm-line { padding: 0 4px; }
     .rijm {
@@ -537,6 +538,7 @@ const view = new EditorView({
       history(),
       keymap.of([{ key: "Mod-k", run: () => { openZoek(); return true; } }, ...defaultKeymap, ...historyKeymap]),
       EditorView.lineWrapping,
+      EditorView.scrollMargins.of((v) => ({ bottom: 3 * v.defaultLineHeight })),  // cursor niet tegen de onderrand
       highlightActiveLine(),
       placeholder("Schrijf hier je liedje of gedicht. Een lege regel begint een nieuwe strofe."),
       EditorView.contentAttributes.of({ spellcheck: "false", autocorrect: "off", autocapitalize: "off" }),
