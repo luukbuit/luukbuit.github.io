@@ -77,6 +77,15 @@
   .balk { position: absolute; top: 18px; right: 16px; z-index: 5; display: flex; align-items: center; gap: 6px; color: var(--grijs); font-size: 0.88rem; }
   .aantal .label { display: none; }
   #paneel > :first-child { padding-right: 112px; }  /* ruimte voor − en + */
+  .zoekveld { display: flex; align-items: center; gap: 6px; margin: 0 112px 4px 0; }
+  .zoekveld[hidden] { display: none; }
+  .zoekveld input {
+    flex: 1; min-width: 0; font: inherit; font-size: 16px; padding: 5px 10px; height: 32px;
+    color: var(--tekst); background: var(--vlak); border: 1px solid var(--lijn); border-radius: 8px; outline: none;
+  }
+  .zoekveld input:focus { border-color: var(--accent); }
+  .zoekveld:not([hidden]) + #paneel > :first-child { padding-right: 0; }
+  #zoekknop.aan { color: var(--accent); border-color: var(--accent); }
   /* (i) rechtsonder, met de bronvermelding erboven */
   .info { position: fixed; right: 14px; bottom: 14px; z-index: 20; font-size: 0.8rem; }
   .info summary {
@@ -136,6 +145,7 @@
     }
     .balk { position: sticky; top: 0; right: auto; z-index: 5; background: var(--bg); margin: 0; padding: 6px 0; gap: 10px; }
     #paneel > :first-child { padding-right: 0; }
+    .zoekveld { position: sticky; top: 42px; z-index: 4; background: var(--bg); margin: 0; padding: 0 0 4px; }
     .info { position: absolute; right: 10px; bottom: 10px; }  /* binnen de pagina, die de zichtbare viewport volgt */
     .rijm { padding-bottom: 44px; }
     .melding { font-size: 0.82rem; margin: 0; line-height: 1.35; }
@@ -164,6 +174,7 @@
           </select>
         </span>
         <button class="knop ikoon" id="kopieer" title="Hele tekst kopiëren" aria-label="Hele tekst kopiëren"><svg class="kopie" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8.5" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H4A1.5 1.5 0 0 0 2.5 3.5v6A1.5 1.5 0 0 0 4 11h1.5"/></svg><svg class="vink" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></button>
+        <button class="knop ikoon" id="zoekknop" title="Zelf een woord zoeken" aria-label="Zelf een woord zoeken"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></button>
       </div>
     </div>
     <div id="editor"></div>
@@ -177,6 +188,10 @@
         <span id="max">100</span>
         <button class="knop ikoon" id="meer" title="Meer woorden" aria-label="Meer woorden">+</button>
       </span>
+    </div>
+    <div class="zoekveld" id="zoekveld" hidden>
+      <input id="zoek" type="text" placeholder="Rijmwoorden zoeken bij…" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+      <button class="knop ikoon" id="zoek-sluit" title="Terug naar je tekst (Esc)" aria-label="Zoeken sluiten">×</button>
     </div>
     <div id="paneel"><p class="melding">Database laden…</p></div>
   </aside>
@@ -452,6 +467,23 @@ function tekenPaneel() {
   paneel.replaceChildren();
   const { regels, c } = analyse(view.state);
   const gebruikt = new Set((view.state.doc.toString().toLowerCase().match(/\p{L}[\p{L}'’-]*/gu) || []));
+
+  // Zelf zoeken: het zoekveld gaat voor alles.
+  const term = zoekterm();
+  if (term) {
+    if (rijmdeel(term)) toonRijmen(paneel, term, 0, gebruikt);
+    else paneel.append(el("p", "melding", "Typ een woord."));
+    return;
+  }
+  // Eén woord geselecteerd in de editor: de rijmwoorden daarbij (klikken vervangt het woord).
+  const sel = view.state.selection.main;
+  if (!sel.empty) {
+    const gekozen = view.state.sliceDoc(sel.from, sel.to).trim();
+    if (/^['’]?\p{L}[\p{L}'’-]*$/u.test(gekozen)) {
+      toonRijmen(paneel, gekozen, 0, gebruikt);
+      return;
+    }
+  }
   const huidig = regels[c.i] || "";
   const heeftTekst = !!rijmdeel(huidig);
   const j = partner(c.start, c.p);
@@ -497,7 +529,7 @@ const view = new EditorView({
     doc: bewaard.lees("tekst", ""),
     extensions: [
       history(),
-      keymap.of([...defaultKeymap, ...historyKeymap]),
+      keymap.of([{ key: "Mod-k", run: () => { openZoek(); return true; } }, ...defaultKeymap, ...historyKeymap]),
       EditorView.lineWrapping,
       highlightActiveLine(),
       placeholder("Schrijf hier je liedje of gedicht. Een lege regel begint een nieuwe strofe."),
@@ -573,6 +605,30 @@ function plaatsBediening() {
   if (smal.matches) { $("balk").prepend($("bediening")); $("balk").append($("rechts")); }
   else $("bovenbalk").append($("bediening"), $("rechts"));
 }
+// Zelf zoeken: het vergrootglas (of ⌘K / Ctrl+K) opent een zoekveld boven de rijmwoorden; × of Esc
+// gaat terug naar de rijmwoorden bij je cursor.
+const zoekveld = $("zoekveld"), zoek = $("zoek");
+function zoekterm() { return zoekveld.hidden ? "" : zoek.value.trim(); }
+function openZoek() {
+  zoekveld.hidden = false;
+  $("zoekknop").classList.add("aan");
+  zoek.focus();
+  zoek.select();
+  planPaneel();
+}
+function sluitZoek() {
+  zoekveld.hidden = true;
+  zoek.value = "";
+  $("zoekknop").classList.remove("aan");
+  view.focus();
+  planPaneel();
+}
+$("zoekknop").addEventListener("click", () => (zoekveld.hidden ? openZoek() : sluitZoek()));
+$("zoek-sluit").addEventListener("click", sluitZoek);
+zoek.addEventListener("input", planPaneel);
+zoek.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); sluitZoek(); } });
+$("zoekknop").title = `Zelf een woord zoeken (${isMac ? "⌘K" : "Ctrl+K"})`;
+
 // Het informatiekaartje sluit ook als je ergens anders tikt.
 document.addEventListener("click", (e) => {
   const info = document.querySelector(".info");
