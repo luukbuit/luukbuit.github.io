@@ -66,14 +66,10 @@
   #editor .cm-placeholder { color: var(--zacht); }
   #editor .cm-gutters { background: transparent; border: 0; color: var(--zacht); }
   #editor .rijmgoot .cm-gutterElement {
-    font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.72rem;
-    line-height: calc(1.1rem * 1.75); display: flex; justify-content: flex-end; gap: 0;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.75rem;
+    line-height: calc(1.1rem * 1.75); min-width: 1.2em; padding-right: 6px; text-align: right;
   }
-  #editor .rijmgoot span { display: inline-block; text-align: right; }
-  #editor .rijmgoot .p { width: 2.2em; } #editor .rijmgoot .l { width: 1.6em; }
-  #editor .rijmgoot .g { width: 2.4em; } #editor .rijmgoot .t { width: 1.6em; text-align: center; }
-  #editor .rijmgoot .nu { color: var(--grijs); font-weight: 600; }
-  #editor .rijmgoot .ok { color: var(--goed); } #editor .rijmgoot .mis { color: var(--fout); }
+  #editor .rijmgoot .nu { color: var(--accent); font-weight: 700; }
 
   /* ---- rechts: de rijmwoorden */
   .rijm { padding: 20px 16px 48px; position: sticky; top: 0; max-height: 100vh; overflow-y: auto; min-width: 0; }
@@ -114,7 +110,7 @@
   .woorden button.gebruikt { color: var(--zacht); }
   .woorden button:hover { background: var(--hover); color: var(--accent); }
   /* ---- telefoon: tekst boven, rijmwoorden onder, allebei altijd in beeld (ook met het
-     toetsenbord open: de hoogte volgt de zichtbare viewport), zonder kantlijn */
+     toetsenbord open: de hoogte volgt de zichtbare viewport) */
   @media (max-width: 820px) {
     html, body { height: 100%; overflow: hidden; }
     .pagina {
@@ -132,7 +128,7 @@
     #editor .cm-editor { height: 100%; font-size: 1.05rem; }
     #editor .cm-scroller { overflow: auto; }
     #editor .cm-content { min-height: 0; padding-bottom: 24px; }
-    #editor .cm-gutters { display: none; }
+    #editor .rijmgoot .cm-gutterElement { line-height: calc(1.05rem * 1.75); }
     #editor .cm-line { padding: 0 4px; }
     .rijm {
       position: static; max-height: none; min-height: 0; overflow-y: auto; padding: 0 12px 12px;
@@ -361,43 +357,29 @@ function partner(start, p) {
 
 // ---------------------------------------------------------------- kantlijn
 
-// Per regel: plaats in de strofe, letter, lettergrepen en ✓/✗ (rijmt hij op zijn partner?).
-// Bij de regel waar je aan werkt geen teken: daarvoor is het paneel rechts.
-class Regelinfo extends GutterMarker {
-  constructor(delen, nu) { super(); this.delen = delen; this.nu = nu; }
-  eq(o) { return o.nu === this.nu && o.delen.join("|") === this.delen.join("|"); }
+// Per regel de letter van het rijmschema (A, B, ...). Op een lege regel direct onder een strofe
+// staat de letter van de regel die je daar gaat schrijven.
+class Letter extends GutterMarker {
+  constructor(letter, nu) { super(); this.letter = letter; this.nu = nu; }
+  eq(o) { return o.letter === this.letter && o.nu === this.nu; }
   toDOM() {
-    const d = document.createElement("span");
-    d.style.display = "contents";
-    const [p, l, g, t, klasse] = this.delen;
-    for (const [k, v] of [["p", p], ["l", l], ["g", g], ["t " + (klasse || ""), t]]) {
-      const s = document.createElement("span");
-      s.className = k + (this.nu && k !== "t " + (klasse || "") ? " nu" : "");
-      s.textContent = v ?? "";
-      d.append(s);
-    }
-    return d;
+    const s = document.createElement("span");
+    if (this.nu) s.className = "nu";
+    s.textContent = this.letter;
+    return s;
   }
 }
 const ververs = StateEffect.define();
 const rijmGoot = gutter({
   class: "rijmgoot",
   lineMarker(view, regel) {
-    if (!db) return null;
     const a = analyse(view.state);
     const i = view.state.doc.lineAt(regel.from).number - 1;
-    const p = a.plaats[i];
-    if (!p) return null;
-    let teken = "", klasse = "";
-    const j = partner(a.begin[i], p);
-    if (j >= 0 && i !== a.c.i) {
-      const u = rijmt(a.regels[i], a.regels[j]);
-      [teken, klasse] = rijmtGoed(u) ? ["✓", "ok"] : { nee: ["✗", "mis"], zelfde: ["~", "mis"], onbekend: ["?", ""] }[u];
-    }
-    return new Regelinfo([p, letter(p), lettergrepen(a.regels[i]), teken, klasse], i === a.c.i);
+    const p = a.plaats[i] || (i === a.c.i ? a.c.p : 0);
+    return p && letter(p) ? new Letter(letter(p), i === a.c.i) : null;
   },
   lineMarkerChange: (u) => u.docChanged || u.selectionSet || u.transactions.some((t) => t.effects.some((e) => e.is(ververs))),
-  initialSpacer: () => new Regelinfo([12, "A", 12, "✓", ""], false),
+  initialSpacer: () => new Letter("A", false),
 });
 
 // ---------------------------------------------------------------- paneel
