@@ -245,12 +245,18 @@ function onthoud(soort, sleutel, f) {
   return cache.get(k);
 }
 
-// Het woord zelf (met echte klank), of anders het langste bekende laatste deel (knuffeltijd -> tijd).
+// Het woord zelf als de klank bekend is, anders het langste bekende laatste deel (knuffeltijd ->
+// tijd). Heeft het woord een geschatte klank, dan moet dat deel er hetzelfde klinken en geen
+// onbeklemtoonde uitgang zijn: houding niet via ding.
 const zoekSleutel = (w) => onthoud("sleutel", w, () => {
   const r = rijen("SELECT herkomst FROM woord WHERE woord = ?", [w]);
   if (r.length && r[0][0] !== 2) return w;
   for (let i = 1; i <= w.length - 3; i++) {
-    if (bekend(w.slice(i))) return w.slice(i);
+    const d = w.slice(i);
+    if (!bekend(d)) continue;
+    if (!r.length) return d;
+    const dk = klankVan(d);
+    if (klankVan(w).endsWith(dk) && !onbeklemtoond(dk)) return d;
   }
   return r.length ? w : null;
 });
@@ -675,12 +681,12 @@ try {
     laadDatabase(),
   ]);
   db = new SQL.Database(data);
-  // De webdatabase heeft geen indexen (kleiner om te downloaden); hier maken we ze.
+  // De database heeft geen indexen (kleiner om te downloaden); hier maken we ze.
   db.run("CREATE INDEX IF NOT EXISTS woord_woord ON woord(woord); CREATE INDEX IF NOT EXISTS woord_klank ON woord(klank)");
   view.dispatch({ effects: ververs.of(null) });
 } catch (fout) {
   $("paneel").replaceChildren(el("p", "melding",
-    `Kon de database niet laden (${fout.message}). Maak hem met: python3 maak_database.py --zonder-schatting --web -o web/rijmen.sqlite, en open de pagina via een webserver: python3 -m http.server -d web`));
+    `Kon de database niet laden (${fout.message}). Maak hem met: python3 maak_database.py, en open de pagina via een webserver: python3 -m http.server -d web`));
 }
 </script>
 </body>
