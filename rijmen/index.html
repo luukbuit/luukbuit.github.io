@@ -272,6 +272,16 @@ const rijmlijst = (w, max) => onthoud("lijst", w + "\u0000" + max, () => rijen(`
     LIMIT ?`, [w, max]));
 const aantalRijm = (w) => onthoud("aantal", w, () => rijen(`SELECT count(*) ${RIJM}`, [w])[0][0]);
 
+// Slap rijm: woorden die rijmen op de onbeklemtoonde uitgang van een klank. houding (ɑudɪŋ)
+// rijmt slap op ding, ring en ontspring (ɪŋ), houdingen op dingen.
+const slappeKlanken = (k) => [...k].map((_, i) => k.slice(i)).filter((u, i) => i > 0 && onbeklemtoond(u));
+const SLAP = (n) => `FROM woord b JOIN klank k ON k.id = b.klank WHERE k.klank IN (${Array(n).fill("?").join(",")})`;
+const slapLijst = (k, max) => { const u = slappeKlanken(k); return u.length && max > 0 ? rijen(`SELECT coalesce(b.lettergrepen, 0), b.woord ${SLAP(u.length)}
+    ORDER BY b.herkomst = 2, b.engels AND coalesce(b.rang, 999999) > 20000,
+             b.rang IS NULL, b.rang, b.woord
+    LIMIT ?`, [...u, max]) : []; };
+const aantalSlap = (k) => { const u = slappeKlanken(k); return u.length ? rijen(`SELECT count(*) ${SLAP(u.length)}`, u)[0][0] : 0; };
+
 // ---------------------------------------------------------------- tekst
 
 // Het rijmwoord van een regel en de onbeklemtoonde woordjes erna: "ik voel me" -> voel (me),
@@ -439,21 +449,19 @@ function groepen(lijst, past, gebruikt) {
   return frag;
 }
 
-// Rijmwoorden bij het laatste woord van een regel, aangevuld tot het maximum via steeds kortere
-// laatste delen die in het woord hetzelfde klinken (spectrometer -> meter).
+// Rijmwoorden bij het laatste woord van een regel, aangevuld tot het maximum: eerst via steeds
+// kortere laatste delen die in het woord hetzelfde klinken (spectrometer -> meter), dan met slap
+// rijm (houding -> ding), dat zonder eigen kopje achter de echte rijmwoorden komt.
 function toonRijmen(doel, regel, past, gebruikt) {
   const deel = rijmdeel(regel);
   if (!deel) return;
   const sleutel = zoekSleutel(deel.woord);
   if (!sleutel) { doel.append(el("p", "kop", `${naamVan(deel)} — niet gevonden`)); return; }
   const klank = klankVan(sleutel);
-  const totaal = aantalRijm(sleutel);
-  doel.append(kop(sleutel === deel.woord ? naamVan(deel) : `${naamVan(deel)} (via ${sleutel})`, klank, totaal));
-  if (totaal) doel.append(groepen(rijmlijst(sleutel, aantal), past, gebruikt));
-  else doel.append(el("p", "melding", "(geen eigen rijmwoorden)"));
+  const eigen = aantalRijm(sleutel);
 
-  let rest = aantal - Math.min(totaal, aantal);
-  const gehad = new Set([klank]);
+  let rest = aantal - Math.min(eigen, aantal);
+  const gehad = new Set([klank]), aangevuld = [];
   for (let i = 1; i <= sleutel.length - 3 && rest > 0; i++) {
     const d = sleutel.slice(i);
     if (!bekend(d)) continue;
@@ -462,9 +470,15 @@ function toonRijmen(doel, regel, past, gebruikt) {
     const n = aantalRijm(d);
     if (!n) continue;
     gehad.add(dk);
-    doel.append(kop(`aangevuld via ${d}`, dk, n), groepen(rijmlijst(d, rest), past, gebruikt));
+    aangevuld.push(kop(`aangevuld via ${d}`, dk, n), groepen(rijmlijst(d, rest), past, gebruikt));
     rest -= Math.min(n, rest);
   }
+
+  const totaal = eigen + aantalSlap(klank);
+  doel.append(kop(sleutel === deel.woord ? naamVan(deel) : `${naamVan(deel)} (via ${sleutel})`, klank, totaal));
+  if (totaal) doel.append(groepen([...rijmlijst(sleutel, aantal), ...slapLijst(klank, rest)], past, gebruikt));
+  else doel.append(el("p", "melding", "(geen eigen rijmwoorden)"));
+  doel.append(...aangevuld);
 }
 
 function tekenPaneel() {
