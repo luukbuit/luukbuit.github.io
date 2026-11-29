@@ -1,0 +1,572 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rijmen</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #fbfaf7; --tekst: #1d1c1a; --grijs: #8a857c; --zacht: #b7b2a8; --lijn: #e4e0d8;
+    --vlak: #ffffff; --accent: #8a4b2a; --hover: #f1ebe2; --regel: #f4f0e8; --selectie: #ecd9c9;
+    --goed: #3d7a4a; --fout: #b0442f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #171614; --tekst: #ece9e3; --grijs: #9a958b; --zacht: #5f5b54; --lijn: #34312c;
+      --vlak: #1f1e1b; --accent: #e0a17c; --hover: #2a2824; --regel: #1f1d1a; --selectie: #4a3527;
+      --goed: #7fbf8c; --fout: #e88a76;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #171614; --tekst: #ece9e3; --grijs: #9a958b; --zacht: #5f5b54; --lijn: #34312c;
+    --vlak: #1f1e1b; --accent: #e0a17c; --hover: #2a2824; --regel: #1f1d1a; --selectie: #4a3527;
+    --goed: #7fbf8c; --fout: #e88a76;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--tekst); }
+  body { font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+
+  .pagina { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); min-height: 100vh; }
+  @media (max-width: 820px) { .pagina { grid-template-columns: minmax(0, 1fr); } }
+
+  /* ---- links: de tekst */
+  .schrijf { padding: 20px 16px 48px; border-right: 1px solid var(--lijn); min-width: 0; }
+  @media (max-width: 820px) { .schrijf { border-right: 0; border-bottom: 1px solid var(--lijn); } }
+  .bovenbalk {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    margin: 0 0 12px; padding: 0 0 12px; border-bottom: 1px solid var(--lijn);
+  }
+  h1 { font-size: 1.2rem; margin: 0 auto 0 0; letter-spacing: -0.01em; }
+  .knop, select {
+    font: inherit; font-size: 0.88rem; color: var(--tekst); background: var(--vlak);
+    border: 1px solid var(--lijn); border-radius: 8px; padding: 4px 10px; cursor: pointer; height: 32px;
+  }
+  .knop:hover:not(:disabled), select:hover { background: var(--hover); }
+  .knop:disabled { color: var(--zacht); cursor: default; }
+  .knop.ikoon { width: 34px; padding: 0; font-size: 1.05rem; display: inline-grid; place-items: center; }
+  .scheiding { width: 1px; height: 22px; background: var(--lijn); margin: 0 2px; }
+  @media (max-width: 820px) { .scheiding { display: none; } }
+  label.klein { color: var(--grijs); font-size: 0.85rem; }
+  .samen { display: inline-flex; align-items: center; gap: 8px; }
+
+  /* CodeMirror */
+  #editor .cm-editor { background: transparent; color: var(--tekst); font-size: 1.1rem; }
+  #editor .cm-editor.cm-focused { outline: none; }
+  #editor .cm-scroller { font-family: inherit; line-height: 1.75; overflow: visible; }
+  #editor .cm-content { min-height: 60vh; padding: 0; caret-color: var(--accent); }
+  #editor .cm-line { padding: 0 4px 0 8px; }
+  #editor .cm-cursor { border-left: 2px solid var(--accent); }
+  #editor .cm-activeLine { background: var(--regel); }
+  #editor .cm-content ::selection, #editor .cm-line::selection { background: var(--selectie); }
+  #editor .cm-placeholder { color: var(--zacht); }
+  #editor .cm-gutters { background: transparent; border: 0; color: var(--zacht); }
+  #editor .rijmgoot .cm-gutterElement {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.72rem;
+    line-height: calc(1.1rem * 1.75); display: flex; justify-content: flex-end; gap: 0;
+  }
+  #editor .rijmgoot span { display: inline-block; text-align: right; }
+  #editor .rijmgoot .p { width: 2.2em; } #editor .rijmgoot .l { width: 1.6em; }
+  #editor .rijmgoot .g { width: 2.4em; } #editor .rijmgoot .t { width: 1.6em; text-align: center; }
+  #editor .rijmgoot .nu { color: var(--grijs); font-weight: 600; }
+  #editor .rijmgoot .ok { color: var(--goed); } #editor .rijmgoot .mis { color: var(--fout); }
+
+  /* ---- rechts: de rijmwoorden */
+  .rijm { padding: 20px 16px 48px; position: sticky; top: 0; max-height: 100vh; overflow-y: auto; min-width: 0; }
+  @media (max-width: 820px) { .rijm { position: static; max-height: none; } }
+  .balk { display: flex; align-items: center; gap: 6px; color: var(--grijs); font-size: 0.88rem; margin: 0 0 12px; padding: 0 0 12px; border-bottom: 1px solid var(--lijn); min-height: 45px; }
+  .bronnen { margin-left: auto; position: relative; font-size: 0.8rem; }
+  .bronnen summary { cursor: pointer; list-style: none; color: var(--zacht); }
+  .bronnen summary::-webkit-details-marker { display: none; }
+  .bronnen summary:hover, .bronnen[open] summary { color: var(--grijs); }
+  .bronnen > div {
+    position: absolute; right: 0; top: calc(100% + 8px); z-index: 10; width: min(260px, calc(100vw - 32px));
+    background: var(--vlak); color: var(--grijs); border: 1px solid var(--lijn); border-radius: 10px;
+    padding: 12px 14px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.12); line-height: 1.45;
+  }
+  .bronnen p { margin: 0 0 8px; } .bronnen p:last-child { margin: 0; }
+  .bronnen a { color: inherit; }
+  .regelinfo { margin: 0 0 4px; }
+  .partner { margin: 0 0 4px; color: var(--grijs); font-style: italic; }
+  .melding { color: var(--grijs); margin: 2px 0; }
+  .melding.ok { color: var(--goed); } .melding.mis { color: var(--fout); }
+  .kop { margin: 18px 0 8px; }
+  .kop b { font-size: 1.1rem; }
+  .kop .klank { color: var(--grijs); margin: 0 8px; }
+  .kop .tal { color: var(--grijs); }
+  .groep { display: grid; grid-template-columns: 2.4em minmax(0, 1fr); gap: 0 6px; margin: 4px 0; }
+  .groep .n { color: var(--grijs); text-align: right; font-variant-numeric: tabular-nums; padding-top: 3px; white-space: nowrap; }
+  .groep.past .n { color: var(--accent); font-weight: 700; }
+  .groep.past .woorden button { font-weight: 600; }
+  .woorden { display: flex; flex-wrap: wrap; gap: 0 2px; }
+  .woorden button {
+    font: inherit; border: 0; background: none; color: var(--tekst); cursor: pointer;
+    padding: 3px 6px; border-radius: 6px;
+  }
+  .woorden button.gebruikt { color: var(--zacht); }
+  .woorden button:hover { background: var(--hover); color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="pagina">
+  <section class="schrijf">
+    <div class="bovenbalk">
+      <h1>Rijmen</h1>
+      <button class="knop ikoon" id="ongedaan" title="Ongedaan maken" aria-label="Ongedaan maken" disabled><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 3 2.5 6l3 3"/><path d="M2.5 6h7a4 4 0 0 1 0 8H7"/></svg></button>
+      <button class="knop ikoon" id="opnieuw" title="Opnieuw" aria-label="Opnieuw" disabled><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 3l3 3-3 3"/><path d="M13.5 6h-7a4 4 0 0 0 0 8H9"/></svg></button>
+      <span class="scheiding"></span>
+      <button class="knop" id="kopieer" title="Hele tekst kopiëren">Kopieer</button>
+      <span class="scheiding"></span>
+      <span class="samen">
+        <label class="klein" for="schema">schema</label>
+        <select id="schema" title="Rijmschema per strofe">
+          <option>AABB</option><option>ABAB</option><option>ABBA</option><option>AABCCB</option>
+          <option>AAAA</option><option value="">vrij</option>
+        </select>
+      </span>
+    </div>
+    <div id="editor"></div>
+  </section>
+
+  <aside class="rijm">
+    <div class="balk">
+      <span>max <span id="max">100</span></span>
+      <button class="knop ikoon" id="minder" title="Minder woorden" aria-label="Minder woorden">−</button>
+      <button class="knop ikoon" id="meer" title="Meer woorden" aria-label="Meer woorden">+</button>
+      <details class="bronnen">
+        <summary>bronnen</summary>
+        <div>
+          <p>Bewerkte data uit <a href="https://kaikki.org/">Wiktionary</a> en
+            <a href="https://github.com/hermitdave/FrequencyWords">FrequencyWords</a>,
+            <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.nl">CC BY-SA 4.0</a>.</p>
+        </div>
+      </details>
+    </div>
+    <div id="paneel"><p class="melding">Database laden…</p></div>
+  </aside>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js"></script>
+<script type="module">
+import {
+  EditorView, EditorState, StateEffect, keymap, gutter, GutterMarker, highlightActiveLine, placeholder,
+  history, historyKeymap, defaultKeymap, undo, redo, undoDepth, redoDepth,
+} from "./editor.js";
+
+// Dezelfde regels als rijmwatch.sh met --schema; zie de README.
+
+const STAPPEN = [10, 20, 30, 50, 75, 100, 150, 200, 300, 500, 1000, 2000];
+const $ = (id) => document.getElementById(id);
+let db = null;
+let aantal = 100;
+
+// ---------------------------------------------------------------- opslag (per browser)
+
+const bewaard = {
+  lees(k, standaard) { try { const v = localStorage.getItem("rijmen." + k); return v === null ? standaard : v; } catch { return standaard; } },
+  schrijf(k, v) { try { localStorage.setItem("rijmen." + k, v); } catch { /* geen opslag */ } },
+};
+
+// ---------------------------------------------------------------- database
+
+function rijen(sql, params = []) {
+  const st = db.prepare(sql);
+  st.bind(params);
+  const uit = [];
+  while (st.step()) uit.push(st.get());
+  st.free();
+  return uit;
+}
+
+const cache = new Map();
+function onthoud(soort, sleutel, f) {
+  const k = soort + "\u0000" + sleutel;
+  if (!cache.has(k)) cache.set(k, f());
+  return cache.get(k);
+}
+
+// Het woord zelf (met echte klank), of anders het langste bekende laatste deel (knuffeltijd -> tijd).
+const zoekSleutel = (w) => onthoud("sleutel", w, () => {
+  const r = rijen("SELECT herkomst FROM woord WHERE woord = ?", [w]);
+  if (r.length && r[0][0] !== 2) return w;
+  for (let i = 1; i <= w.length - 3; i++) {
+    if (bekend(w.slice(i))) return w.slice(i);
+  }
+  return r.length ? w : null;
+});
+const bekend = (w) => onthoud("bekend", w, () => rijen("SELECT 1 FROM woord WHERE woord = ? AND herkomst < 2", [w]).length > 0);
+const klankVan = (w) => onthoud("klank", w, () => rijen("SELECT k.klank FROM woord w JOIN klank k ON k.id = w.klank WHERE w.woord = ?", [w])[0]?.[0]);
+
+const RIJM = `FROM woord a JOIN woord b ON b.klank = a.klank AND b.id <> a.id
+  WHERE a.woord = ? AND coalesce(b.stam, b.id) <> coalesce(a.stam, a.id)`;
+const rijmlijst = (w, max) => onthoud("lijst", w + "\u0000" + max, () => rijen(`SELECT coalesce(b.lettergrepen, 0), b.woord ${RIJM}
+    ORDER BY b.herkomst = 2, b.engels AND coalesce(b.rang, 999999) > 20000,
+             b.rang IS NULL, b.rang, b.woord
+    LIMIT ?`, [w, max]));
+const aantalRijm = (w) => onthoud("aantal", w, () => rijen(`SELECT count(*) ${RIJM}`, [w])[0][0]);
+
+// ---------------------------------------------------------------- tekst
+
+// Het rijmwoord van een regel en de onbeklemtoonde woordjes erna: "ik voel me" -> voel (me),
+// "ik hou van je" -> hou (van je). Met de plek van het rijmwoord in de regel (van, tot), zodat
+// een klik op een rijmwoord het kan vervangen.
+const LOS = new Set(["je", "me", "ze", "we", "het", "er", "ie", "'t", "'m", "'k", "'r", "d'r", "'n"]);
+const VOORZETSEL = new Set("aan bij door in met naar om op tot uit van voor".split(" "));
+function rijmdeel(regel) {
+  const w = [...regel.matchAll(/['’]?\p{L}[\p{L}'’-]*/gu)].map((m) => {
+    const ruw = m[0];
+    const achter = ruw.length - ruw.replace(/['’-]+$/, "").length;
+    const voor = /^['’]\p{L}{2}/u.test(ruw) && achter < ruw.length - 1 ? 1 : 0;
+    return { w: ruw.slice(voor, ruw.length - achter).toLowerCase().replace(/’/g, "'"), van: m.index + voor, tot: m.index + ruw.length - achter };
+  }).filter((x) => x.w);
+  const staart = [];
+  while (w.length > 1 && LOS.has(w[w.length - 1].w)) staart.unshift(w.pop().w);
+  if (staart.length && w.length > 1 && VOORZETSEL.has(w[w.length - 1].w)) staart.unshift(w.pop().w);
+  if (!w.length) return null;
+  const r = w[w.length - 1];
+  return { woord: r.w, staart: staart.join(" "), van: r.van, tot: r.tot };
+}
+const naamVan = (d) => d.woord + (d.staart ? ` (${d.staart})` : "");
+
+// Lettergrepen van een regel: uit de uitspraak als het woord bekend is (deadline: 2), anders
+// op spelling (klinkergroepen, ij los, trema begint een nieuwe: po-ë-zie).
+function lettergrepen(regel) {
+  let t = 0;
+  for (const w of (regel.toLowerCase().match(/\p{L}[\p{L}'’]*/gu) || [])) {
+    t += onthoud("lg", w, () => {
+      const r = rijen("SELECT lettergrepen FROM woord WHERE woord = ? AND herkomst = 0 AND lettergrepen > 0", [w]);
+      return r.length ? r[0][0] : (w.match(/ij|[aeiouyéèêáóúàâ]+|[ëïüöä][aeiouy]*/g) || []).length;
+    });
+  }
+  return t;
+}
+
+// Een onbeklemtoonde uitgang (-ing, -lijk, -nis, -ig): daarlangs aanvullen of rijmen telt niet.
+const onbeklemtoond = (k) => /^(ɪŋ(s|ən|əs)?|lək(ə|ən|s)?|nɪs(ən)?|əx(ə|ən)?)$/.test(k);
+
+// De klank van een woord en van zijn laatste delen die in het woord hetzelfde klinken, als
+// [klank, deel], het woord zelf eerst: spectrometer -> [ometər, spectrometer], [etər, meter].
+const deelKlanken = (w) => onthoud("delen", w, () => {
+  const k = klankVan(w), uit = [[k, w]];
+  for (let i = 1; i <= w.length - 3; i++) {
+    const d = w.slice(i);
+    if (!bekend(d)) continue;
+    const dk = klankVan(d);
+    if (k.endsWith(dk) && !onbeklemtoond(dk)) uit.push([dk, d]);
+  }
+  return uit;
+});
+
+// Rijmen de laatste woorden van twee regels? ja, "via <deel>", nee, zelfde of onbekend.
+// "via meter": niet het hele woord, wel een laatste deel dat in het woord hetzelfde klinkt, zoals
+// bij het aanvullen. Wiktionary legt de klemtoon van spectrometer op tro, maar gezongen rijmt het
+// op beter.
+function rijmt(a, b) {
+  const da = rijmdeel(a), dbb = rijmdeel(b);
+  if (!da || !dbb) return "onbekend";
+  const sa = zoekSleutel(da.woord), sb = zoekSleutel(dbb.woord);
+  if (!sa || !sb) return "onbekend";
+  if (da.woord === dbb.woord) return "zelfde";
+  if (klankVan(sa) === klankVan(sb)) return "ja";
+  const ka = new Map();
+  for (const [k, d] of deelKlanken(sa)) if (!ka.has(k)) ka.set(k, d);
+  for (const [k, d] of deelKlanken(sb)) if (ka.has(k)) return "via " + (ka.get(k) !== sa ? ka.get(k) : d);
+  return "nee";
+}
+const rijmtGoed = (u) => u === "ja" || u.startsWith("via ");
+
+// ---------------------------------------------------------------- strofen en schema
+
+const schema = () => $("schema").value;
+const letter = (p) => schema() ? schema()[(p - 1) % schema().length] : "";
+
+// De tekst ontleed: per regel de plaats in de strofe (0 = lege regel) en de eerste regel van de
+// strofe, en de regel van de cursor. Op een lege regel direct na een strofe schrijf je de
+// volgende regel van die strofe.
+const analyses = new WeakMap();
+function analyse(state) {
+  if (analyses.has(state)) return analyses.get(state);
+  const regels = state.doc.toString().split("\n");
+  const plaats = [], begin = [];
+  regels.forEach((r, i) => {
+    if (!r.trim()) { plaats.push(0); begin.push(i + 1); return; }
+    const p = i > 0 && plaats[i - 1] ? plaats[i - 1] + 1 : 1;
+    plaats.push(p);
+    begin.push(p === 1 ? i : begin[i - 1]);
+  });
+  const i = state.doc.lineAt(state.selection.main.head).number - 1;
+  const c = plaats[i] ? { i, p: plaats[i], start: begin[i] }
+    : i > 0 && plaats[i - 1] ? { i, p: plaats[i - 1] + 1, start: begin[i - 1] }
+    : { i, p: 1, start: i };
+  const a = { regels, plaats, begin, c };
+  analyses.set(state, a);
+  return a;
+}
+
+// De regel (index) waarop plaats p in een strofe vanaf `start` moet rijmen, of -1.
+function partner(start, p) {
+  const l = letter(p);
+  if (!l || l === "X") return -1;
+  for (let j = p - 1; j >= 1; j--) if (letter(j) === l) return start + j - 1;
+  return -1;
+}
+
+// ---------------------------------------------------------------- kantlijn
+
+// Per regel: plaats in de strofe, letter, lettergrepen en ✓/✗ (rijmt hij op zijn partner?).
+// Bij de regel waar je aan werkt geen teken: daarvoor is het paneel rechts.
+class Regelinfo extends GutterMarker {
+  constructor(delen, nu) { super(); this.delen = delen; this.nu = nu; }
+  eq(o) { return o.nu === this.nu && o.delen.join("|") === this.delen.join("|"); }
+  toDOM() {
+    const d = document.createElement("span");
+    d.style.display = "contents";
+    const [p, l, g, t, klasse] = this.delen;
+    for (const [k, v] of [["p", p], ["l", l], ["g", g], ["t " + (klasse || ""), t]]) {
+      const s = document.createElement("span");
+      s.className = k + (this.nu && k !== "t " + (klasse || "") ? " nu" : "");
+      s.textContent = v ?? "";
+      d.append(s);
+    }
+    return d;
+  }
+}
+const ververs = StateEffect.define();
+const rijmGoot = gutter({
+  class: "rijmgoot",
+  lineMarker(view, regel) {
+    if (!db) return null;
+    const a = analyse(view.state);
+    const i = view.state.doc.lineAt(regel.from).number - 1;
+    const p = a.plaats[i];
+    if (!p) return null;
+    let teken = "", klasse = "";
+    const j = partner(a.begin[i], p);
+    if (j >= 0 && i !== a.c.i) {
+      const u = rijmt(a.regels[i], a.regels[j]);
+      [teken, klasse] = rijmtGoed(u) ? ["✓", "ok"] : { nee: ["✗", "mis"], zelfde: ["~", "mis"], onbekend: ["?", ""] }[u];
+    }
+    return new Regelinfo([p, letter(p), lettergrepen(a.regels[i]), teken, klasse], i === a.c.i);
+  },
+  lineMarkerChange: (u) => u.docChanged || u.selectionSet || u.transactions.some((t) => t.effects.some((e) => e.is(ververs))),
+  initialSpacer: () => new Regelinfo([12, "A", 12, "✓", ""], false),
+});
+
+// ---------------------------------------------------------------- paneel
+
+function el(tag, klasse, tekst) {
+  const e = document.createElement(tag);
+  if (klasse) e.className = klasse;
+  if (tekst !== undefined) e.textContent = tekst;
+  return e;
+}
+
+function kop(naam, klank, n) {
+  const p = el("p", "kop");
+  p.append(el("b", "", naam), el("span", "klank mono", `[${klank}]`), el("span", "tal", `${n} rijmwoorden`));
+  return p;
+}
+
+// Rijmwoorden per aantal lettergrepen; de groep die in de maat past (past) is vet, met →.
+function groepen(lijst, past, gebruikt) {
+  const per = new Map();
+  for (const [lg, w] of lijst) {
+    if (!per.has(lg)) per.set(lg, []);
+    per.get(lg).push(w);
+  }
+  const frag = document.createDocumentFragment();
+  for (const lg of [...per.keys()].sort((a, b) => a - b)) {
+    const g = el("div", lg === past ? "groep past" : "groep");
+    g.append(el("span", "n", (lg === past ? "→ " : "") + (lg || "?")));
+    const ws = el("div", "woorden");
+    for (const w of per.get(lg)) ws.append(el("button", gebruikt.has(w) ? "gebruikt" : "", w));
+    g.append(ws);
+    frag.append(g);
+  }
+  return frag;
+}
+
+// Rijmwoorden bij het laatste woord van een regel, aangevuld tot het maximum via steeds kortere
+// laatste delen die in het woord hetzelfde klinken (spectrometer -> meter).
+function toonRijmen(doel, regel, past, gebruikt) {
+  const deel = rijmdeel(regel);
+  if (!deel) return;
+  const sleutel = zoekSleutel(deel.woord);
+  if (!sleutel) { doel.append(el("p", "kop", `${naamVan(deel)} — niet gevonden`)); return; }
+  const klank = klankVan(sleutel);
+  const totaal = aantalRijm(sleutel);
+  doel.append(kop(sleutel === deel.woord ? naamVan(deel) : `${naamVan(deel)} (via ${sleutel})`, klank, totaal));
+  if (totaal) doel.append(groepen(rijmlijst(sleutel, aantal), past, gebruikt));
+  else doel.append(el("p", "melding", "(geen eigen rijmwoorden)"));
+
+  let rest = aantal - Math.min(totaal, aantal);
+  const gehad = new Set([klank]);
+  for (let i = 1; i <= sleutel.length - 3 && rest > 0; i++) {
+    const d = sleutel.slice(i);
+    if (!bekend(d)) continue;
+    const dk = klankVan(d);
+    if (!klank.endsWith(dk) || gehad.has(dk) || onbeklemtoond(dk)) continue;
+    const n = aantalRijm(d);
+    if (!n) continue;
+    gehad.add(dk);
+    doel.append(kop(`aangevuld via ${d}`, dk, n), groepen(rijmlijst(d, rest), past, gebruikt));
+    rest -= Math.min(n, rest);
+  }
+}
+
+function tekenPaneel() {
+  $("max").textContent = aantal;
+  if (!db) return;
+  const paneel = $("paneel");
+  paneel.replaceChildren();
+  const { regels, c } = analyse(view.state);
+  const gebruikt = new Set((view.state.doc.toString().toLowerCase().match(/\p{L}[\p{L}'’-]*/gu) || []));
+  const huidig = regels[c.i] || "";
+  const heeftTekst = !!rijmdeel(huidig);
+  const j = partner(c.start, c.p);
+  const naam = `regel ${c.p}` + (letter(c.p) ? ` (${letter(c.p)})` : "");
+
+  if (j >= 0) {
+    const pj = c.p - (c.i - j);
+    paneel.append(el("p", "regelinfo", `${naam} rijmt op regel ${pj}:`), el("p", "partner", regels[j]));
+    let past = 0;
+    if (heeftTekst) {
+      const u = rijmt(huidig, regels[j]);
+      const goed = rijmtGoed(u);
+      const tekst = u === "ja" ? "rijmt" : goed ? `rijmt (${u})`
+        : { nee: "rijmt (nog) niet", zelfde: "zelfde woord", onbekend: "onbekend woord" }[u];
+      paneel.append(el("p", "melding " + (goed ? "ok" : u === "onbekend" ? "" : "mis"),
+        `${goed ? "✓" : u === "onbekend" ? "?" : "✗"} nu: ${naamVan(rijmdeel(huidig))} — ${tekst}`));
+      // Maat: schrijf de regel tot vóór het rijmwoord, dan zie je welke lengte past.
+      const lj = lettergrepen(regels[j]), lnu = lettergrepen(huidig);
+      if (!goed && lj - lnu >= 1) {
+        past = lj - lnu;
+        paneel.append(el("p", "melding", `maat: regel ${pj} heeft ${lj} lettergrepen, deze nu ${lnu} → rijmwoord van ${past} past (→)`));
+      } else {
+        paneel.append(el("p", "melding", `maat: regel ${pj} heeft ${lj} lettergrepen, deze ${lnu}`));
+      }
+    }
+    toonRijmen(paneel, regels[j], past, gebruikt);
+    return;
+  }
+
+  if (schema()) paneel.append(el("p", "regelinfo", `${naam} — nieuw rijm, vrij te kiezen`));
+  if (heeftTekst) {
+    toonRijmen(paneel, huidig, 0, gebruikt);
+  } else if (!schema() && c.p > 1) {
+    paneel.append(el("p", "melding", "rijmwoorden bij de vorige regel:"));
+    toonRijmen(paneel, regels[c.i - 1], 0, gebruikt);
+  } else if (!schema() || c.p === 1) {
+    paneel.append(el("p", "melding", "Schrijf een regel; hier verschijnen de rijmwoorden."));
+  }
+}
+
+// ---------------------------------------------------------------- editor
+
+let gepland = false;
+function planPaneel() {
+  if (gepland) return;
+  gepland = true;
+  requestAnimationFrame(() => { gepland = false; tekenPaneel(); });
+}
+
+function knoppen() {
+  $("ongedaan").disabled = undoDepth(view.state) === 0;
+  $("opnieuw").disabled = redoDepth(view.state) === 0;
+}
+
+const view = new EditorView({
+  parent: $("editor"),
+  state: EditorState.create({
+    doc: bewaard.lees("tekst", ""),
+    extensions: [
+      history(),
+      keymap.of([...defaultKeymap, ...historyKeymap]),
+      EditorView.lineWrapping,
+      highlightActiveLine(),
+      placeholder("Schrijf hier je liedje of gedicht. Een lege regel begint een nieuwe strofe."),
+      EditorView.contentAttributes.of({ spellcheck: "false", autocorrect: "off", autocapitalize: "off" }),
+      rijmGoot,
+      EditorView.updateListener.of((u) => {
+        if (u.docChanged) bewaard.schrijf("tekst", u.state.doc.toString());
+        if (u.docChanged || u.selectionSet || u.transactions.some((t) => t.effects.some((e) => e.is(ververs)))) planPaneel();
+        knoppen();
+      }),
+    ],
+  }),
+});
+view.focus();
+view.dispatch({ selection: { anchor: view.state.doc.length } });
+window.rijmEditor = view;  // handig in de console en voor tests
+
+// Klik op een rijmwoord: vervang het rijmwoord van de regel van je cursor (met hoofdletter als
+// het oude woord er een had). Is er tekst geselecteerd, dan vervangt het die; is de regel leeg of
+// eindigt hij op een spatie, dan komt het woord aan het eind. Ongedaan maken kan altijd.
+function kiesWoord(w) {
+  const s = view.state, sel = s.selection.main;
+  let van, tot, invoeg = w;
+  if (!sel.empty) {
+    van = sel.from; tot = sel.to;
+  } else {
+    const regel = s.doc.lineAt(sel.head);
+    const d = rijmdeel(regel.text);
+    if (!d || /\s$/.test(regel.text)) {
+      van = tot = regel.to;
+    } else {
+      van = regel.from + d.van; tot = regel.from + d.tot;
+      if (/^\p{Lu}/u.test(regel.text.slice(d.van))) invoeg = w[0].toUpperCase() + w.slice(1);
+    }
+  }
+  view.dispatch({ changes: { from: van, to: tot, insert: invoeg }, selection: { anchor: van + invoeg.length },
+    userEvent: "input.rijmwoord", scrollIntoView: true });
+  view.focus();
+}
+
+// ---------------------------------------------------------------- bediening
+
+$("schema").value = bewaard.lees("schema", "AABB");
+aantal = Number(bewaard.lees("aantal", 100)) || 100;
+
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+$("ongedaan").title = `Ongedaan maken (${isMac ? "⌘Z" : "Ctrl+Z"})`;
+$("opnieuw").title = `Opnieuw (${isMac ? "⇧⌘Z" : "Ctrl+Y"})`;
+$("ongedaan").addEventListener("click", () => { undo(view); view.focus(); });
+$("opnieuw").addEventListener("click", () => { redo(view); view.focus(); });
+$("kopieer").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(view.state.doc.toString());
+    $("kopieer").textContent = "Gekopieerd";
+  } catch { $("kopieer").textContent = "Lukt niet"; }
+  setTimeout(() => { $("kopieer").textContent = "Kopieer"; }, 1500);
+});
+$("schema").addEventListener("change", () => {
+  bewaard.schrijf("schema", schema());
+  view.dispatch({ effects: ververs.of(null) });
+  view.focus();
+});
+function zetAantal(n) { aantal = n; bewaard.schrijf("aantal", n); tekenPaneel(); }
+$("meer").addEventListener("click", () => zetAantal(STAPPEN.find((s) => s > aantal) ?? aantal));
+$("minder").addEventListener("click", () => zetAantal([...STAPPEN].reverse().find((s) => s < aantal) ?? aantal));
+$("paneel").addEventListener("mousedown", (e) => { if (e.target.tagName === "BUTTON") e.preventDefault(); });  // focus in de editor houden
+$("paneel").addEventListener("click", (e) => { if (e.target.tagName === "BUTTON") kiesWoord(e.target.textContent); });
+
+try {
+  const [SQL, data] = await Promise.all([
+    initSqlJs({ locateFile: (f) => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/${f}` }),
+    fetch("rijmen.sqlite").then((r) => {
+      if (!r.ok) throw new Error(`rijmen.sqlite: ${r.status}`);
+      return r.arrayBuffer();
+    }),
+  ]);
+  db = new SQL.Database(new Uint8Array(data));
+  // De webdatabase heeft geen indexen (kleiner om te downloaden); hier maken we ze.
+  db.run("CREATE INDEX IF NOT EXISTS woord_woord ON woord(woord); CREATE INDEX IF NOT EXISTS woord_klank ON woord(klank)");
+  view.dispatch({ effects: ververs.of(null) });
+} catch (fout) {
+  $("paneel").replaceChildren(el("p", "melding",
+    `Kon de database niet laden (${fout.message}). Maak hem met: python3 maak_database.py --top 100000 --web -o web/rijmen.sqlite, en open de pagina via een webserver: python3 -m http.server -d web`));
+}
+</script>
+</body>
+</html>
