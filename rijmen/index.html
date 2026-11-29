@@ -608,21 +608,37 @@ for (const t of ["mousedown", "pointerdown"]) {  // focus (en op een telefoon he
 }
 $("paneel").addEventListener("click", (e) => { if (e.target.tagName === "BUTTON") kiesWoord(e.target.textContent); });
 
+// De database ophalen en laten zien hoeveel er al binnen is.
+async function laadDatabase() {
+  const r = await fetch("rijmen.sqlite");
+  if (!r.ok) throw new Error(`rijmen.sqlite: ${r.status}`);
+  const delen = [], lezer = r.body.getReader();
+  let binnen = 0;
+  for (;;) {
+    const { done, value } = await lezer.read();
+    if (done) break;
+    delen.push(value);
+    binnen += value.length;
+    $("paneel").replaceChildren(el("p", "melding", `Database laden… ${(binnen / 1e6).toFixed(1).replace(".", ",")} MB`));
+  }
+  const data = new Uint8Array(binnen);
+  let plek = 0;
+  for (const d of delen) { data.set(d, plek); plek += d.length; }
+  return data;
+}
+
 try {
   const [SQL, data] = await Promise.all([
     initSqlJs({ locateFile: (f) => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/${f}` }),
-    fetch("rijmen.sqlite").then((r) => {
-      if (!r.ok) throw new Error(`rijmen.sqlite: ${r.status}`);
-      return r.arrayBuffer();
-    }),
+    laadDatabase(),
   ]);
-  db = new SQL.Database(new Uint8Array(data));
+  db = new SQL.Database(data);
   // De webdatabase heeft geen indexen (kleiner om te downloaden); hier maken we ze.
   db.run("CREATE INDEX IF NOT EXISTS woord_woord ON woord(woord); CREATE INDEX IF NOT EXISTS woord_klank ON woord(klank)");
   view.dispatch({ effects: ververs.of(null) });
 } catch (fout) {
   $("paneel").replaceChildren(el("p", "melding",
-    `Kon de database niet laden (${fout.message}). Maak hem met: python3 maak_database.py --top 100000 --web -o web/rijmen.sqlite, en open de pagina via een webserver: python3 -m http.server -d web`));
+    `Kon de database niet laden (${fout.message}). Maak hem met: python3 maak_database.py --zonder-schatting --web -o web/rijmen.sqlite, en open de pagina via een webserver: python3 -m http.server -d web`));
 }
 </script>
 </body>
