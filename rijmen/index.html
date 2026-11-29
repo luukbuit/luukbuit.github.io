@@ -79,8 +79,21 @@
   .rijm { padding: 20px 16px 48px; position: sticky; top: 0; max-height: 100vh; overflow-y: auto; min-width: 0; }
 
   .balk { display: flex; align-items: center; gap: 6px; color: var(--grijs); font-size: 0.88rem; margin: 0 0 12px; padding: 0 0 12px; border-bottom: 1px solid var(--lijn); min-height: 45px; }
-  .bronnen { margin-top: 32px; color: var(--zacht); font-size: 0.75rem; }
-  .bronnen a { color: inherit; white-space: nowrap; }
+  /* (i) rechtsonder, met de bronvermelding erboven */
+  .info { position: fixed; right: 14px; bottom: 14px; z-index: 20; font-size: 0.8rem; }
+  .info summary {
+    list-style: none; cursor: pointer; width: 26px; height: 26px; border-radius: 50%;
+    display: grid; place-items: center; font: italic 600 0.85rem/1 Georgia, serif;
+    color: var(--grijs); background: var(--vlak); border: 1px solid var(--lijn);
+  }
+  .info summary::-webkit-details-marker { display: none; }
+  .info summary:hover, .info[open] summary { color: var(--accent); border-color: var(--accent); }
+  .info > div {
+    position: absolute; right: 0; bottom: calc(100% + 8px); width: min(260px, calc(100vw - 28px));
+    background: var(--vlak); color: var(--grijs); border: 1px solid var(--lijn); border-radius: 10px;
+    padding: 10px 12px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.12); line-height: 1.45;
+  }
+  .info a { color: inherit; white-space: nowrap; }
   .regelinfo { margin: 0 0 4px; }
   .partner { margin: 0 0 4px; color: var(--grijs); font-style: italic; }
   .melding { color: var(--grijs); margin: 2px 0; }
@@ -126,7 +139,8 @@
       border-top: 1px solid var(--lijn); overscroll-behavior: contain;
     }
     .balk { position: sticky; top: 0; z-index: 5; background: var(--bg); margin: 0; padding: 6px 0; min-height: 0; border-bottom: 0; gap: 10px; }
-    .bronnen { margin-top: 20px; }
+    .info { position: absolute; right: 10px; bottom: 10px; }  /* binnen de pagina, die de zichtbare viewport volgt */
+    .rijm { padding-bottom: 44px; }
     .regelinfo, .melding { font-size: 0.82rem; margin: 0; line-height: 1.35; }
     .partner { display: none; }  /* het partnerwoord staat al in de kop */
     .kop { margin: 6px 0 2px; }
@@ -168,12 +182,16 @@
       </span>
     </div>
     <div id="paneel"><p class="melding">Database laden…</p></div>
-    <footer class="bronnen">
+  </aside>
+
+  <details class="info">
+    <summary title="Informatie" aria-label="Informatie">i</summary>
+    <div>
       Bewerkte data uit <a href="https://kaikki.org/">Wiktionary</a> en
       <a href="https://github.com/hermitdave/FrequencyWords">FrequencyWords</a>,
       <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.nl">CC BY-SA 4.0</a>.
-    </footer>
-  </aside>
+    </div>
+  </details>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js"></script>
@@ -587,6 +605,12 @@ function plaatsBediening() {
   if (smal.matches) { $("balk").prepend($("bediening")); $("balk").append($("rechts")); }
   else $("bovenbalk").append($("bediening"), $("rechts"));
 }
+// Het informatiekaartje sluit ook als je ergens anders tikt.
+document.addEventListener("click", (e) => {
+  const info = document.querySelector(".info");
+  if (info.open && !info.contains(e.target)) info.open = false;
+});
+
 smal.addEventListener("change", plaatsBediening);
 plaatsBediening();
 $("schema").addEventListener("change", () => {
