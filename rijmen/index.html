@@ -562,7 +562,9 @@ const view = new EditorView({
     doc: bewaard.lees("tekst", ""),
     extensions: [
       history(),
-      keymap.of([{ key: "Mod-k", run: () => { openZoek(); return true; } }, ...defaultKeymap, ...historyKeymap]),
+      // Zonder Mod-u en Mod-Shift-u (selectie ongedaan maken): die laten we aan de browser.
+      keymap.of([{ key: "Mod-k", run: () => { openZoek(); return true; } }, ...defaultKeymap,
+        ...historyKeymap.filter((b) => b.key !== "Mod-u" && b.mac !== "Mod-Shift-u")]),
       EditorView.lineWrapping,
       drawSelection(),
       EditorView.scrollMargins.of((v) => ({ top: $("bovenbalk").offsetHeight + 8, bottom: 3 * v.defaultLineHeight })),  // cursor niet onder de bovenbalk of tegen de onderrand
