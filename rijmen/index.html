@@ -74,7 +74,9 @@
   /* ---- rechts: de rijmwoorden */
   .rijm { padding: 20px 16px 48px; position: sticky; top: 0; max-height: 100vh; overflow-y: auto; min-width: 0; }
 
-  .balk { display: flex; align-items: center; gap: 6px; color: var(--grijs); font-size: 0.88rem; margin: 0 0 12px; padding: 0 0 12px; border-bottom: 1px solid var(--lijn); min-height: 45px; }
+  .balk { position: absolute; top: 18px; right: 16px; z-index: 5; display: flex; align-items: center; gap: 6px; color: var(--grijs); font-size: 0.88rem; }
+  .aantal .label { display: none; }
+  #paneel > :first-child { padding-right: 112px; }  /* ruimte voor − en + */
   /* (i) rechtsonder, met de bronvermelding erboven */
   .info { position: fixed; right: 14px; bottom: 14px; z-index: 20; font-size: 0.8rem; }
   .info summary {
@@ -90,11 +92,9 @@
     padding: 10px 12px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.12); line-height: 1.45;
   }
   .info a { color: inherit; white-space: nowrap; }
-  .regelinfo { margin: 0 0 4px; }
-  .partner { margin: 0 0 4px; color: var(--grijs); font-style: italic; }
+  .partner { margin: 4px 0 0; color: var(--grijs); font-style: italic; }
   .melding { color: var(--grijs); margin: 2px 0; }
-  .melding.ok { color: var(--goed); } .melding.mis { color: var(--fout); }
-  .kop { margin: 18px 0 8px; }
+  .kop { margin: 14px 0 8px; }
   .kop b { font-size: 1.1rem; }
   .kop .klank { color: var(--grijs); margin: 0 8px; }
   .kop .tal { color: var(--grijs); }
@@ -134,11 +134,12 @@
       position: static; max-height: none; min-height: 0; overflow-y: auto; padding: 0 12px 12px;
       border-top: 1px solid var(--lijn); overscroll-behavior: contain;
     }
-    .balk { position: sticky; top: 0; z-index: 5; background: var(--bg); margin: 0; padding: 6px 0; min-height: 0; border-bottom: 0; gap: 10px; }
+    .balk { position: sticky; top: 0; right: auto; z-index: 5; background: var(--bg); margin: 0; padding: 6px 0; gap: 10px; }
+    #paneel > :first-child { padding-right: 0; }
     .info { position: absolute; right: 10px; bottom: 10px; }  /* binnen de pagina, die de zichtbare viewport volgt */
     .rijm { padding-bottom: 44px; }
-    .regelinfo, .melding { font-size: 0.82rem; margin: 0; line-height: 1.35; }
-    .partner { display: none; }  /* het partnerwoord staat al in de kop */
+    .melding { font-size: 0.82rem; margin: 0; line-height: 1.35; }
+    .partner { font-size: 0.85rem; margin: 2px 0 0; line-height: 1.35; }
     .kop { margin: 6px 0 2px; }
     .groep { margin: 2px 0; }
     .woorden button { padding: 2px 5px; }
@@ -454,39 +455,24 @@ function tekenPaneel() {
   const huidig = regels[c.i] || "";
   const heeftTekst = !!rijmdeel(huidig);
   const j = partner(c.start, c.p);
-  const naam = `regel ${c.p}` + (letter(c.p) ? ` (${letter(c.p)})` : "");
 
+  // Moet deze regel ergens op rijmen: die regel, en de rijmwoorden daarbij. Ben je nog met de
+  // regel bezig (geschreven tot vóór het rijmwoord), dan is de groep met het aantal lettergrepen
+  // dat hem even lang maakt als zijn partner vet, met →.
   if (j >= 0) {
-    const pj = c.p - (c.i - j);
-    paneel.append(el("p", "regelinfo", `${naam} rijmt op regel ${pj}`), el("p", "partner", regels[j]));
+    paneel.append(el("p", "partner", regels[j]));
     let past = 0;
-    if (heeftTekst) {
-      const u = rijmt(huidig, regels[j]);
-      const goed = rijmtGoed(u);
-      const tekst = u === "ja" ? "rijmt" : goed ? `rijmt (${u})`
-        : { nee: "rijmt (nog) niet", zelfde: "zelfde woord", onbekend: "onbekend woord" }[u];
-      paneel.append(el("p", "melding " + (goed ? "ok" : u === "onbekend" ? "" : "mis"),
-        `${goed ? "✓" : u === "onbekend" ? "?" : "✗"} nu: ${naamVan(rijmdeel(huidig))} — ${tekst}`));
-      // Maat: schrijf de regel tot vóór het rijmwoord, dan zie je welke lengte past.
-      const lj = lettergrepen(regels[j]), lnu = lettergrepen(huidig);
-      if (!goed && lj - lnu >= 1) {
-        past = lj - lnu;
-        paneel.append(el("p", "melding", `maat: regel ${pj} heeft ${lj} lettergrepen, deze nu ${lnu} → rijmwoord van ${past} past (→)`));
-      } else {
-        paneel.append(el("p", "melding", `maat: regel ${pj} heeft ${lj} lettergrepen, deze ${lnu}`));
-      }
+    if (heeftTekst && !rijmtGoed(rijmt(huidig, regels[j]))) {
+      const verschil = lettergrepen(regels[j]) - lettergrepen(huidig);
+      if (verschil >= 1) past = verschil;
     }
     toonRijmen(paneel, regels[j], past, gebruikt);
-    return;
-  }
-
-  if (schema()) paneel.append(el("p", "regelinfo", `${naam} — nieuw rijm, vrij te kiezen`));
-  if (heeftTekst) {
-    toonRijmen(paneel, huidig, 0, gebruikt);
+  } else if (heeftTekst) {
+    toonRijmen(paneel, huidig, 0, gebruikt);  // nieuw rijm: alternatieven voor je eigen woord
   } else if (!schema() && c.p > 1) {
-    paneel.append(el("p", "melding", "rijmwoorden bij de vorige regel:"));
+    paneel.append(el("p", "partner", regels[c.i - 1]));
     toonRijmen(paneel, regels[c.i - 1], 0, gebruikt);
-  } else if (!schema() || c.p === 1) {
+  } else {
     paneel.append(el("p", "melding", "Schrijf een regel; hier verschijnen de rijmwoorden."));
   }
 }
