@@ -70,6 +70,11 @@
   /* Doorschijnend: drawSelection tekent de selectie ónder de regels, een dichte kleur zou hem verbergen. */
   #editor .cm-activeLine { background: var(--regel); }
   #editor .cm-selectionBackground { background: var(--selectie); }
+  /* drawSelection maakt de echte selectie van de browser onzichtbaar. Zoeken met Cmd-F selecteert
+     de gevonden tekst zo, terwijl de editor geen focus heeft en zijn selectie dus niet bijwerkt:
+     dan zag je niets. Zonder focus tonen we de echte selectie daarom wel. */
+  #editor .cm-editor:not(.cm-focused) .cm-line::selection,
+  #editor .cm-editor:not(.cm-focused) .cm-line ::selection { background-color: var(--selectie) !important; }
   #editor .cm-placeholder { color: var(--zacht); }
   #editor .cm-gutters { background: transparent; border: 0; color: var(--zacht); }
   #editor .rijmgoot .cm-gutterElement {
