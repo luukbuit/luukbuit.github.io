@@ -113,6 +113,9 @@
     padding: 10px 12px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.12); line-height: 1.45;
   }
   .info a { color: inherit; white-space: nowrap; }
+  /* Zoeken met Cmd-F doorzoekt ook een dichte <details> en klapt hem open bij een treffer
+     ("en", "uit", "data"). Met display: none is de tekst niet vindbaar zolang hij dicht is. */
+  .info:not([open]) > div { display: none; }
   .partner { margin: 4px 0 0; color: var(--grijs); font-style: italic; }
   .melding { color: var(--grijs); margin: 2px 0; }
   .kop { margin: 14px 0 8px; }
