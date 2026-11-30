@@ -28,7 +28,12 @@
   body { font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
   .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
 
-  .pagina { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); min-height: 100vh; }
+  .pagina { display: grid; grid-template-columns: minmax(0, var(--links, 53.5%)) minmax(0, 1fr); min-height: 100vh; position: relative; }
+  /* De lijn tussen tekst en rijmwoorden: met de muis te verslepen, dubbelklik zet hem terug. */
+  .greep { position: absolute; top: 0; bottom: 0; left: var(--links, 53.5%); width: 9px; margin-left: -5px; z-index: 15; cursor: col-resize; touch-action: none; }
+  .greep::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; }
+  .greep:hover::after, .greep.actief::after { background: var(--accent); width: 2px; left: 3.5px; }
+  body.slepen { cursor: col-resize; user-select: none; }
 
   /* ---- links: de tekst */
   .schrijf { padding: 20px 16px 48px; border-right: 1px solid var(--lijn); min-width: 0; }
@@ -130,6 +135,9 @@
     padding: 3px 6px; border-radius: 6px;
   }
   .woorden button.gebruikt { color: var(--zacht); }
+  .woorden button.rijmt { color: var(--goed); font-weight: 600; }
+  .woorden .scheid { color: var(--accent); padding: 3px 4px; user-select: none; font-weight: 700; }  /* tussen twee betekenissen */
+  .synoniemen { margin: 4px 0 6px; }
   .woorden button:hover { background: var(--hover); color: var(--accent); }
   /* ---- telefoon: tekst boven, rijmwoorden onder, allebei altijd in beeld (ook met het
      toetsenbord open: de hoogte volgt de zichtbare viewport) */
@@ -140,7 +148,7 @@
       min-height: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 55%);
     }
     .schrijf { display: flex; flex-direction: column; min-height: 0; padding: 10px 12px 0; border-right: 0; }
-    .bovenbalk { display: none; }
+    .bovenbalk, .greep { display: none; }
     .scheiding, label.klein, .aantal .label { display: none; }
     .bediening, .aantal { gap: 4px; }
     .knop, select { height: 30px; font-size: 0.82rem; padding: 2px 6px; }
@@ -193,6 +201,8 @@
     <div id="editor"></div>
   </section>
 
+  <div class="greep" id="greep" title="Sleep om de breedte te veranderen; dubbelklik zet hem terug"></div>
+
   <aside class="rijm">
     <div class="balk" id="balk">
       <span class="aantal">
@@ -214,6 +224,7 @@
     <div>
       Bewerkte data uit <a href="https://kaikki.org/">Wiktionary</a> en
       <a href="https://github.com/hermitdave/FrequencyWords">FrequencyWords</a>,
+      synoniemen ook uit <a href="https://github.com/MartenPostma/OpenDutchWordNet">Open Dutch WordNet</a>,
       <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.nl">CC BY-SA 4.0</a>.
     </div>
   </details>
@@ -224,13 +235,13 @@
 import {
   EditorView, EditorState, StateEffect, keymap, gutter, GutterMarker, highlightActiveLine, placeholder, drawSelection,
   history, historyKeymap, defaultKeymap, undo, redo, undoDepth, redoDepth,
-} from "./editor.js?v=17ed15d6";  // ?v=: npm run bouw zet hier (en bij sql-wasm) de sha1, zodat de browser geen oude uit de cache gebruikt
-
-// Dezelfde regels als rijmwatch.sh met --schema; zie de README.
+} from "./editor.js?v=17ed15d6";  // ?v=: npm run bouw zet hier (en bij rijm.js en sql-wasm) de sha1, zodat de browser geen oude uit de cache gebruikt
+import { zetDatabase, rijmdeel, rijmenBij, synoniemenBij } from "./rijm.js?v=011e5988";
 
 const STAPPEN = [10, 20, 30, 50, 75, 100, 150, 200, 300, 500, 1000, 2000];
 const $ = (id) => document.getElementById(id);
-let db = null;
+let db = null;  // wordt gezet zodra de database geladen is
+let volgCursor = !bekeken();  // anders: het woord uit de url bekijken
 let aantal = 100;
 
 // ---------------------------------------------------------------- opslag (per browser)
@@ -240,119 +251,6 @@ const bewaard = {
   schrijf(k, v) { try { localStorage.setItem("rijmen." + k, v); } catch { /* geen opslag */ } },
 };
 
-// ---------------------------------------------------------------- database
-
-function rijen(sql, params = []) {
-  const st = db.prepare(sql);
-  st.bind(params);
-  const uit = [];
-  while (st.step()) uit.push(st.get());
-  st.free();
-  return uit;
-}
-
-const cache = new Map();
-function onthoud(soort, sleutel, f) {
-  const k = soort + "\u0000" + sleutel;
-  if (!cache.has(k)) cache.set(k, f());
-  return cache.get(k);
-}
-
-// Het woord zelf als de klank bekend is, anders het langste bekende laatste deel (knuffeltijd ->
-// tijd). Heeft het woord een geschatte klank, dan moet dat deel er hetzelfde klinken en geen
-// onbeklemtoonde uitgang zijn: houding niet via ding.
-const zoekSleutel = (w) => onthoud("sleutel", w, () => {
-  const r = rijen("SELECT herkomst FROM woord WHERE woord = ?", [w]);
-  if (r.length && r[0][0] !== 2) return w;
-  for (let i = 1; i <= w.length - 3; i++) {
-    const d = w.slice(i);
-    if (!bekend(d)) continue;
-    if (!r.length) return d;
-    const dk = klankVan(d);
-    if (klankVan(w).endsWith(dk) && !onbeklemtoond(dk)) return d;
-  }
-  return r.length ? w : null;
-});
-const bekend = (w) => onthoud("bekend", w, () => rijen("SELECT 1 FROM woord WHERE woord = ? AND herkomst < 2", [w]).length > 0);
-const klankVan = (w) => onthoud("klank", w, () => rijen("SELECT k.klank FROM woord w JOIN klank k ON k.id = w.klank WHERE w.woord = ?", [w])[0]?.[0]);
-
-// Samenstellingen met het woord zelf (jaarvergadering bij vergadering, veranderen bij anderen)
-// staan apart in samenLijst: die komen helemaal achteraan, na het aanvullen en het slappe rijm.
-const RIJM = (op) => `FROM woord a JOIN woord b ON b.klank = a.klank AND b.id <> a.id
-  WHERE a.woord = ? AND coalesce(b.stam, b.id) ${op} coalesce(a.stam, a.id)`;
-const lijstMet = (op, w, max) => max > 0 ? onthoud("lijst" + op, w + "\u0000" + max, () => rijen(`SELECT coalesce(b.lettergrepen, 0), b.woord ${RIJM(op)}
-    ORDER BY b.herkomst = 2, b.engels AND coalesce(b.rang, 999999) > 20000,
-             b.rang IS NULL, b.rang, b.woord
-    LIMIT ?`, [w, max])) : [];
-const aantalMet = (op, w) => onthoud("aantal" + op, w, () => rijen(`SELECT count(*) ${RIJM(op)}`, [w])[0][0]);
-const rijmlijst = (w, max) => lijstMet("<>", w, max), samenLijst = (w, max) => lijstMet("=", w, max);
-const aantalRijm = (w) => aantalMet("<>", w), aantalSamen = (w) => aantalMet("=", w);
-
-// Slap rijm: woorden die rijmen op de onbeklemtoonde uitgang van een klank. houding (ɑudɪŋ)
-// rijmt slap op ding, ring en ontspring (ɪŋ), houdingen op dingen.
-const slappeKlanken = (k) => [...k].map((_, i) => k.slice(i)).filter((u, i) => i > 0 && onbeklemtoond(u));
-const SLAP = (n) => `FROM woord b JOIN klank k ON k.id = b.klank WHERE k.klank IN (${Array(n).fill("?").join(",")})`;
-const slapLijst = (k, max) => { const u = slappeKlanken(k); return u.length && max > 0 ? rijen(`SELECT coalesce(b.lettergrepen, 0), b.woord ${SLAP(u.length)}
-    ORDER BY b.herkomst = 2, b.engels AND coalesce(b.rang, 999999) > 20000,
-             b.rang IS NULL, b.rang, b.woord
-    LIMIT ?`, [...u, max]) : []; };
-const aantalSlap = (k) => { const u = slappeKlanken(k); return u.length ? rijen(`SELECT count(*) ${SLAP(u.length)}`, u)[0][0] : 0; };
-
-// ---------------------------------------------------------------- tekst
-
-// Het rijmwoord van een regel en de onbeklemtoonde woordjes erna: "ik voel me" -> voel (me),
-// "ik hou van je" -> hou (van je). Met de plek van het rijmwoord in de regel (van, tot), zodat
-// een klik op een rijmwoord het kan vervangen.
-const LOS = new Set(["je", "me", "ze", "we", "het", "er", "ie", "'t", "'m", "'k", "'r", "d'r", "'n"]);
-const VOORZETSEL = new Set("aan bij door in met naar om op tot uit van voor".split(" "));
-function rijmdeel(regel) {
-  const w = [...regel.matchAll(/['’]?\p{L}[\p{L}'’-]*/gu)].map((m) => {
-    const ruw = m[0];
-    const achter = ruw.length - ruw.replace(/['’-]+$/, "").length;
-    const voor = /^['’]\p{L}{2}/u.test(ruw) && achter < ruw.length - 1 ? 1 : 0;
-    return { w: ruw.slice(voor, ruw.length - achter).toLowerCase().replace(/’/g, "'"), van: m.index + voor, tot: m.index + ruw.length - achter };
-  }).filter((x) => x.w);
-  const staart = [];
-  while (w.length > 1 && LOS.has(w[w.length - 1].w)) staart.unshift(w.pop().w);
-  if (staart.length && w.length > 1 && VOORZETSEL.has(w[w.length - 1].w)) staart.unshift(w.pop().w);
-  if (!w.length) return null;
-  const r = w[w.length - 1];
-  return { woord: r.w, staart: staart.join(" "), van: r.van, tot: r.tot };
-}
-const naamVan = (d) => d.woord + (d.staart ? ` (${d.staart})` : "");
-
-// Een onbeklemtoonde uitgang (-ing, -lijk, -nis, -ig): daarlangs aanvullen of rijmen telt niet.
-const onbeklemtoond = (k) => /^(ɪŋ(s|ən|əs)?|lək(ə|ən|s)?|nɪs(ən)?|əx(ə|ən)?)$/.test(k);
-
-// De klank van een woord en van zijn laatste delen die in het woord hetzelfde klinken, als
-// [klank, deel], het woord zelf eerst: spectrometer -> [ometər, spectrometer], [etər, meter].
-const deelKlanken = (w) => onthoud("delen", w, () => {
-  const k = klankVan(w), uit = [[k, w]];
-  for (let i = 1; i <= w.length - 3; i++) {
-    const d = w.slice(i);
-    if (!bekend(d)) continue;
-    const dk = klankVan(d);
-    if (k.endsWith(dk) && !onbeklemtoond(dk)) uit.push([dk, d]);
-  }
-  return uit;
-});
-
-// Rijmen de laatste woorden van twee regels? ja, "via <deel>", nee, zelfde of onbekend.
-// "via meter": niet het hele woord, wel een laatste deel dat in het woord hetzelfde klinkt, zoals
-// bij het aanvullen. Wiktionary legt de klemtoon van spectrometer op tro, maar gezongen rijmt het
-// op beter.
-function rijmt(a, b) {
-  const da = rijmdeel(a), dbb = rijmdeel(b);
-  if (!da || !dbb) return "onbekend";
-  const sa = zoekSleutel(da.woord), sb = zoekSleutel(dbb.woord);
-  if (!sa || !sb) return "onbekend";
-  if (da.woord === dbb.woord) return "zelfde";
-  if (klankVan(sa) === klankVan(sb)) return "ja";
-  const ka = new Map();
-  for (const [k, d] of deelKlanken(sa)) if (!ka.has(k)) ka.set(k, d);
-  for (const [k, d] of deelKlanken(sb)) if (ka.has(k)) return "via " + (ka.get(k) !== sa ? ka.get(k) : d);
-  return "nee";
-}
 
 // ---------------------------------------------------------------- strofen en schema
 
@@ -451,38 +349,31 @@ function groepen(lijst, gebruikt) {
   return frag;
 }
 
-// Rijmwoorden bij het laatste woord van een regel, aangevuld tot het maximum: eerst via steeds
-// kortere laatste delen die in het woord hetzelfde klinken (spectrometer -> meter), dan met slap
-// rijm (houding -> ding), dat zonder eigen kopje achter de echte rijmwoorden komt, en daarna
-// samenstellingen met het woord zelf (veranderen bij anderen).
+// Rijmwoorden bij het laatste woord van een regel (zie rijmenBij in rijm.js).
 function toonRijmen(doel, regel, gebruikt) {
-  const deel = rijmdeel(regel);
-  if (!deel) return;
-  const sleutel = zoekSleutel(deel.woord);
-  if (!sleutel) { doel.append(el("p", "kop", `${naamVan(deel)} — niet gevonden`)); return; }
-  const klank = klankVan(sleutel);
-  const eigen = aantalRijm(sleutel);
-
-  let rest = aantal - Math.min(eigen, aantal);
-  const gehad = new Set([klank]), aangevuld = [];
-  for (let i = 1; i <= sleutel.length - 3 && rest > 0; i++) {
-    const d = sleutel.slice(i);
-    if (!bekend(d)) continue;
-    const dk = klankVan(d);
-    if (!klank.endsWith(dk) || gehad.has(dk) || onbeklemtoond(dk)) continue;
-    const n = aantalRijm(d);
-    if (!n) continue;
-    gehad.add(dk);
-    aangevuld.push(kop(`aangevuld via ${d}`, dk, n), groepen(rijmlijst(d, rest), gebruikt));
-    rest -= Math.min(n, rest);
-  }
-
-  const slap = aantalSlap(klank), totaal = eigen + slap + aantalSamen(sleutel);
-  doel.append(kop(sleutel === deel.woord ? naamVan(deel) : `${naamVan(deel)} (via ${sleutel})`, klank, totaal));
-  if (totaal) doel.append(groepen([...rijmlijst(sleutel, aantal), ...slapLijst(klank, rest),
-    ...samenLijst(sleutel, rest - Math.min(slap, rest))], gebruikt));
+  const r = rijmenBij(regel, aantal);
+  if (!r) return;
+  if (!r.gevonden) { doel.append(el("p", "kop", `${r.naam} — niet gevonden`)); return; }
+  doel.append(kop(r.naam, r.klank, r.totaal));
+  if (r.totaal) doel.append(groepen(r.lijst, gebruikt));
   else doel.append(el("p", "melding", "(geen eigen rijmwoorden)"));
-  doel.append(...aangevuld);
+  for (const a of r.aangevuld) doel.append(kop(`aangevuld via ${a.deel}`, a.klank, a.n), groepen(a.lijst, gebruikt));
+}
+
+// Synoniemen van het laatste woord van een regel, per betekenis (gescheiden door •), groen wat op
+// de partnerregel rijmt. Klikken gaat naar het woord, net als bij de rijmwoorden.
+function toonSynoniemen(doel, regel, partnerRegel = null) {
+  const s = synoniemenBij(regel, partnerRegel);
+  if (!s) return;
+  const kp = el("p", "kop");
+  const tal = el("span", "tal", `${s.aantal} synoniemen`);
+  kp.append(el("b", "", `synoniemen van ${s.woord}`), " ", ...(s.lemma ? [el("span", "klank", `(via ${s.lemma})`)] : []), tal);
+  const ws = el("div", "woorden synoniemen");
+  s.lijst.forEach(([k, w, rijmend], i) => {
+    if (i && k !== s.lijst[i - 1][0]) ws.append(el("span", "scheid", "•"));
+    ws.append(el("button", rijmend ? "rijmt" : "", w));
+  });
+  doel.append(kp, ws);
 }
 
 function tekenPaneel() {
@@ -496,35 +387,54 @@ function tekenPaneel() {
   // Zelf zoeken: het zoekveld gaat voor alles.
   const term = zoekterm();
   if (term) {
-    if (rijmdeel(term)) toonRijmen(paneel, term, gebruikt);
+    if (rijmdeel(term)) { toonSynoniemen(paneel, term); toonRijmen(paneel, term, gebruikt); }
     else paneel.append(el("p", "melding", "Typ een woord."));
     return;
   }
-  // Eén woord geselecteerd in de editor: de rijmwoorden daarbij (klikken vervangt het woord).
+  // Een aangeklikt woord, of terug/vooruit in de geschiedenis: het woord uit de url.
+  const woord = bekeken();
+  if (!volgCursor && woord) {
+    paneel.append(el("p", "melding", "Klik in je tekst of druk Esc om terug te gaan."));
+    if (rijmdeel(woord)) { toonSynoniemen(paneel, woord); toonRijmen(paneel, woord, gebruikt); }
+    return;
+  }
+  volgCursor = true;
+  zetUrl(tekenCursor(paneel, regels, c, gebruikt));
+}
+
+// De rijmwoorden bij je cursor; geeft het woord waarvan het paneel de rijmwoorden toont (voor de url).
+function tekenCursor(paneel, regels, c, gebruikt) {
+  // Eén woord geselecteerd in de editor: de rijmwoorden daarbij (⌥-klik vervangt het woord).
   const sel = view.state.selection.main;
   if (!sel.empty) {
     const gekozen = view.state.sliceDoc(sel.from, sel.to).trim();
     if (/^['’]?\p{L}[\p{L}'’-]*$/u.test(gekozen)) {
+      toonSynoniemen(paneel, gekozen);
       toonRijmen(paneel, gekozen, gebruikt);
-      return;
+      return gekozen;
     }
   }
   const huidig = regels[c.i] || "";
   const heeftTekst = !!rijmdeel(huidig);
   const j = partner(c.start, c.p);
 
-  // Moet deze regel ergens op rijmen: die regel, en de rijmwoorden daarbij.
+  // Moet deze regel ergens op rijmen: de synoniemen van je eigen woord (groen wat daarop rijmt),
+  // die regel, en de rijmwoorden daarbij.
+  let bron = null;
   if (j >= 0) {
+    if (heeftTekst) toonSynoniemen(paneel, huidig, regels[j]);
     paneel.append(el("p", "partner", regels[j]));
-    toonRijmen(paneel, regels[j], gebruikt);
+    toonRijmen(paneel, bron = regels[j], gebruikt);
   } else if (heeftTekst) {
-    toonRijmen(paneel, huidig, gebruikt);  // nieuw rijm: alternatieven voor je eigen woord
+    toonSynoniemen(paneel, huidig);
+    toonRijmen(paneel, bron = huidig, gebruikt);  // nieuw rijm: alternatieven voor je eigen woord
   } else if (!schema() && c.p > 1) {
     paneel.append(el("p", "partner", regels[c.i - 1]));
-    toonRijmen(paneel, regels[c.i - 1], gebruikt);
+    toonRijmen(paneel, bron = regels[c.i - 1], gebruikt);
   } else {
     paneel.append(el("p", "melding", "Schrijf een regel; hier verschijnen de rijmwoorden."));
   }
+  return bron ? rijmdeel(bron)?.woord ?? "" : "";
 }
 
 // ---------------------------------------------------------------- editor
@@ -547,8 +457,13 @@ const view = new EditorView({
     doc: bewaard.lees("tekst", ""),
     extensions: [
       history(),
-      // Zonder Mod-u en Mod-Shift-u (selectie ongedaan maken): die laten we aan de browser.
-      keymap.of([{ key: "Mod-k", run: () => { openZoek(); return true; } }, ...defaultKeymap,
+      // Zonder Mod-u en Mod-Shift-u (selectie ongedaan maken) en Mod-[ en Mod-] (inspringen): die
+      // laten we aan de browser, Cmd-[ en Cmd-] zijn terug en vooruit.
+      keymap.of([{ key: "Mod-k", run: () => { openZoek(); return true; } },
+        { key: "Escape", run: () => {
+          if (!zoekveld.hidden) sluitZoek(); else if (!volgCursor) volgJeCursor(); else return false;
+          return true;
+        } }, ...defaultKeymap.filter((b) => b.key !== "Mod-[" && b.key !== "Mod-]"),
         ...historyKeymap.filter((b) => b.key !== "Mod-u" && b.mac !== "Mod-Shift-u")]),
       EditorView.lineWrapping,
       drawSelection(),
@@ -569,7 +484,7 @@ view.focus();
 view.dispatch({ selection: { anchor: view.state.doc.length } });
 window.rijmEditor = view;  // handig in de console en voor tests
 
-// Klik op een rijmwoord: vervang het rijmwoord van de regel van je cursor (met hoofdletter als
+// ⌥-klik (Alt-klik) op een woord rechts: vervang het rijmwoord van de regel van je cursor (met hoofdletter als
 // het oude woord er een had). Is er tekst geselecteerd, dan vervangt het die; is de regel leeg of
 // eindigt hij op een spatie, dan komt het woord aan het eind. Ongedaan maken kan altijd.
 function kiesWoord(w) {
@@ -647,6 +562,36 @@ function sluitZoek() {
 }
 $("zoekknop").addEventListener("click", () => (zoekveld.hidden ? openZoek() : sluitZoek()));
 $("zoek-sluit").addEventListener("click", sluitZoek);
+// De url (#tijden) is steeds het woord waarvan je rechts de rijmwoorden ziet, zodat terug en
+// vooruit van de browser werken. Klik op een woord rechts: bekijk dat woord (nieuwe stap). Klik of
+// dubbelklik in je tekst, of Esc: weer de rijmwoorden bij je cursor (ook een nieuwe stap); typen
+// en de cursor verplaatsen werken de url bij zonder nieuwe stap. Terug of vooruit toont het woord
+// uit de url, tot je weer in je tekst klikt.
+// window.history, want history is hier de ongedaan-maken-geschiedenis van CodeMirror.
+function bekeken() {
+  try { return decodeURIComponent(location.hash.slice(1)).trim(); } catch { return ""; }
+}
+const urlVan = (w) => w ? "#" + encodeURIComponent(w) : location.pathname + location.search;
+let nieuweStap = false;
+function zetUrl(w) {
+  if (w !== bekeken()) window.history[nieuweStap ? "pushState" : "replaceState"](null, "", urlVan(w));
+  nieuweStap = false;
+}
+function bekijk(w) {
+  if (!zoekveld.hidden) { zoekveld.hidden = true; zoek.value = ""; $("zoekknop").classList.remove("aan"); }
+  volgCursor = false;
+  if (w !== bekeken()) window.history.pushState(null, "", urlVan(w));
+  planPaneel();
+  document.querySelector(".rijm").scrollTop = 0;
+}
+function volgJeCursor(stap = true) {
+  volgCursor = true;
+  if (stap) nieuweStap = true;
+  planPaneel();
+}
+window.addEventListener("popstate", () => { volgCursor = !bekeken(); nieuweStap = false; planPaneel(); });
+// De tweede klik van een dubbelklik maakt geen eigen stap: hij werkt die van de eerste bij.
+view.dom.addEventListener("mousedown", (e) => volgJeCursor(e.detail <= 1));
 zoek.addEventListener("input", planPaneel);
 zoek.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); sluitZoek(); } });
 $("zoekknop").title = `Zelf een woord zoeken (${isMac ? "⌘K" : "Ctrl+K"})`;
@@ -656,6 +601,31 @@ document.addEventListener("click", (e) => {
   const info = document.querySelector(".info");
   if (info.open && !info.contains(e.target)) info.open = false;
 });
+
+// De lijn tussen tekst en rijmwoorden verslepen (alleen op een breed scherm); de breedte blijft
+// bewaard, dubbelklik gaat terug naar de standaard.
+const pagina = document.querySelector(".pagina"), greep = $("greep");
+const zetLinks = (pct) => {
+  if (pct) pagina.style.setProperty("--links", pct + "%"); else pagina.style.removeProperty("--links");
+  bewaard.schrijf("links", pct || "");
+};
+zetLinks(Number(bewaard.lees("links", "")) || 0);
+greep.addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  greep.setPointerCapture(e.pointerId);
+  greep.classList.add("actief");
+  document.body.classList.add("slepen");
+});
+greep.addEventListener("pointermove", (e) => {
+  if (!greep.hasPointerCapture(e.pointerId)) return;
+  const r = pagina.getBoundingClientRect();
+  zetLinks(Math.round(Math.min(80, Math.max(25, (e.clientX - r.left) / r.width * 100)) * 10) / 10);
+});
+for (const t of ["pointerup", "pointercancel"]) greep.addEventListener(t, () => {
+  greep.classList.remove("actief");
+  document.body.classList.remove("slepen");
+});
+greep.addEventListener("dblclick", () => zetLinks(0));
 
 smal.addEventListener("change", plaatsBediening);
 plaatsBediening();
@@ -670,7 +640,10 @@ $("minder").addEventListener("click", () => zetAantal([...STAPPEN].reverse().fin
 for (const t of ["mousedown", "pointerdown"]) {  // focus (en op een telefoon het toetsenbord) bij de editor houden
   $("paneel").addEventListener(t, (e) => { if (e.target.tagName === "BUTTON") e.preventDefault(); });
 }
-$("paneel").addEventListener("click", (e) => { if (e.target.tagName === "BUTTON") kiesWoord(e.target.textContent); });
+$("paneel").addEventListener("click", (e) => {
+  if (e.target.tagName !== "BUTTON") return;
+  if (e.altKey) kiesWoord(e.target.textContent); else bekijk(e.target.textContent);
+});
 
 // De database ophalen en laten zien hoeveel er al binnen is.
 async function laadDatabase() {
@@ -697,8 +670,7 @@ try {
     laadDatabase(),
   ]);
   db = new SQL.Database(data);
-  // De database heeft geen indexen (kleiner om te downloaden); hier maken we ze.
-  db.run("CREATE INDEX IF NOT EXISTS woord_woord ON woord(woord); CREATE INDEX IF NOT EXISTS woord_klank ON woord(klank)");
+  zetDatabase(db);
   view.dispatch({ effects: ververs.of(null) });
 } catch (fout) {
   $("paneel").replaceChildren(el("p", "melding",
