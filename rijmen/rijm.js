@@ -85,6 +85,7 @@ export const synoniemen = (w, klanken, max = SYN_AANTAL) => rijen(`${SYN(klanken
   SELECT k, woord, rijmt FROM (SELECT * FROM t ORDER BY rijmt DESC, r, woord LIMIT :max) ORDER BY k, r, woord`,
   { ":w": w, ":max": max, ...Object.fromEntries(klanken.map((k, i) => [":k" + i, k])) });
 export const aantalSyn = (w) => onthoud("synaantal", w, () => rijen(`${SYN(0)} SELECT count(*) FROM t`, { ":w": w })[0][0]);
+export const heeftEigenSyn = (w) => onthoud("syneigen", w, () => rijen("SELECT 1 FROM woord w JOIN betekenis b ON b.woord = w.id WHERE w.woord = ? LIMIT 1", [w]).length > 0);
 export const lemmaVan = (w) => onthoud("lemma", w, () => rijen("SELECT l.woord FROM woord w JOIN woord l ON l.id = w.lemma WHERE w.woord = ?", [w])[0]?.[0]);
 
 // ---------------------------------------------------------------- tekst
@@ -166,11 +167,12 @@ export function rijmenBij(regel, aantal) {
 
 // Synoniemen van het laatste woord van een regel. Met een tweede regel: rijmt = 1 bij wat daarop
 // rijmt, ook via een laatste deel (spectrometer -> beter). Uitkomst: null (geen synoniemen) of
-// { woord, lemma, aantal, lijst: [[betekenis, woord, rijmt]] }.
+// { woord, lemma, eigen, aantal, lijst: [[betekenis, woord, rijmt]] }; eigen: het woord heeft zelf ook
+// synoniemen (dunne: diarree), naast die van het grondwoord (dun).
 export function synoniemenBij(regel, partnerRegel = null, max = SYN_AANTAL) {
   const deel = rijmdeel(regel);
   if (!deel || !aantalSyn(deel.woord)) return null;
   const p = partnerRegel && rijmdeel(partnerRegel), ps = p && zoekSleutel(p.woord);
   const lijst = synoniemen(deel.woord, ps ? [...new Set(deelKlanken(ps).map(([k]) => k))] : [], max);
-  return { woord: deel.woord, lemma: lemmaVan(deel.woord), aantal: aantalSyn(deel.woord), lijst };
+  return { woord: deel.woord, lemma: lemmaVan(deel.woord), eigen: heeftEigenSyn(deel.woord), aantal: aantalSyn(deel.woord), lijst };
 }

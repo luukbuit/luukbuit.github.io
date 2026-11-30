@@ -242,7 +242,7 @@ import {
   EditorView, EditorState, StateEffect, keymap, gutter, GutterMarker, highlightActiveLine, placeholder, drawSelection,
   history, historyKeymap, defaultKeymap, undo, redo, undoDepth, redoDepth,
 } from "./editor.js?v=17ed15d6";  // ?v=: npm run bouw zet hier (en bij rijm.js en sql-wasm) de sha1, zodat de browser geen oude uit de cache gebruikt
-import { zetDatabase, rijmdeel, rijmenBij, synoniemenBij } from "./rijm.js?v=011e5988";
+import { zetDatabase, rijmdeel, rijmenBij, synoniemenBij } from "./rijm.js?v=db3820d7";
 
 const STAPPEN = [10, 20, 30, 50, 75, 100, 150, 200, 300, 500, 1000, 2000];
 const $ = (id) => document.getElementById(id);
@@ -373,7 +373,7 @@ function toonSynoniemen(doel, regel, partnerRegel = null) {
   if (!s) return;
   const kp = el("p", "kop");
   const tal = el("span", "tal", `${s.aantal} synoniemen`);
-  kp.append(el("b", "", `synoniemen van ${s.woord}`), " ", ...(s.lemma ? [el("span", "klank", `(via ${s.lemma})`)] : []), tal);
+  kp.append(el("b", "", `synoniemen van ${s.woord}`), " ", ...(s.lemma ? [el("span", "klank", s.eigen ? `(en ${s.lemma})` : `(via ${s.lemma})`)] : []), tal);
   const ws = el("div", "woorden synoniemen");
   s.lijst.forEach(([k, w, rijmend], i) => {
     if (i && k !== s.lijst[i - 1][0]) ws.append(el("span", "scheid", "•"));
