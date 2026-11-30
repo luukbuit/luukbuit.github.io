@@ -74,11 +74,20 @@ export const aantalSlap = (k) => { const u = slappeKlanken(k); return u.length ?
 // en daarbinnen op frequentie. rijmt is 1 als de klank in `klanken` staat; die woorden vallen nooit
 // door het maximum af. Een woord met meer betekenissen staat alleen bij de eerste.
 export const SYN_AANTAL = 30;
+// Is het woord een vorm van zijn grondwoord (doet: de hij-vorm van doen), dan staan de synoniemen
+// van het grondwoord in dezelfde vorm (maakt, verricht), als die bekend is. De eigen synoniemen
+// van het woord niet: verdriet is ook een vorm van verdrieten, maar lijden blijft lijden. rijmt
+// gaat over de getoonde vorm.
 const SYN = (n) => `WITH a AS (SELECT id FROM woord WHERE woord = :w UNION SELECT lemma FROM woord WHERE woord = :w AND lemma IS NOT NULL),
-  s AS (SELECT g.groep, b.woord, coalesce(b.rang, 999999) r, k.klank IN (${Array(n).fill(0).map((_, i) => ":k" + i).join(",")}) rijmt
-    FROM a JOIN betekenis x ON x.woord = a.id JOIN betekenis g ON g.groep = x.groep
-    JOIN woord b ON b.id = g.woord JOIN klank k ON k.id = b.klank
-    WHERE b.id NOT IN a),
+  ws AS (SELECT min(v.soort) soort FROM woord w JOIN vorm v ON v.lemma = w.lemma AND v.woord = w.id WHERE w.woord = :w),
+  s AS (SELECT g.groep, coalesce(f.woord, b.woord) woord, coalesce(b.rang, 999999) r,
+           k.klank IN (${Array(n).fill(0).map((_, i) => ":k" + i).join(",")}) rijmt
+    FROM a JOIN betekenis x ON x.woord = a.id JOIN betekenis g ON g.groep = x.groep JOIN woord b ON b.id = g.woord
+    LEFT JOIN vorm v ON v.lemma = b.id AND v.soort = (SELECT soort FROM ws)
+      AND x.woord NOT IN (SELECT id FROM woord WHERE woord = :w)
+    LEFT JOIN woord f ON f.id = v.woord
+    JOIN klank k ON k.id = coalesce(f.klank, b.klank)
+    WHERE b.id NOT IN a AND coalesce(f.woord, b.woord) <> :w),
   gk AS (SELECT groep, min(r) * 1000000 + groep k FROM s GROUP BY groep),
   t AS (SELECT s.woord, min(s.r) r, max(s.rijmt) rijmt, min(gk.k) k FROM s JOIN gk USING (groep) GROUP BY s.woord)`;
 export const synoniemen = (w, klanken, max = SYN_AANTAL) => rijen(`${SYN(klanken.length)}
