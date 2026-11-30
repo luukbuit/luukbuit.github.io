@@ -73,7 +73,10 @@ export const aantalSlap = (k) => { const u = slappeKlanken(k); return u.length ?
 // Synoniemen van een woord, of als het er zelf geen heeft van zijn grondwoord (doet: die van doen), als [betekenis, woord, rijmt], per betekenis (de groep met het gewoonste woord eerst)
 // en daarbinnen op frequentie. rijmt is 1 als de klank in `klanken` staat; die woorden vallen nooit
 // door het maximum af. Een woord met meer betekenissen staat alleen bij de eerste.
-export const SYN_AANTAL = 30;
+// Het maximum schaalt mee met dat van de rijmwoorden (de − en + gelden voor het hele paneel):
+// 15 %, minstens 10; bij 200 rijmwoorden 30 synoniemen, bij 1000 er 150.
+export const synMax = (aantal) => Math.max(10, Math.round(aantal * 0.15));
+export const SYN_AANTAL = synMax(200);
 // Is het woord een vorm van zijn grondwoord (doet: de hij-vorm van doen), dan staan de synoniemen
 // van het grondwoord in dezelfde vorm (maakt, verricht), als die bekend is. De eigen synoniemen
 // van het woord niet: verdriet is ook een vorm van verdrieten, maar lijden blijft lijden. rijmt
@@ -176,7 +179,8 @@ export function rijmenBij(regel, aantal) {
 
 // Synoniemen van het laatste woord van een regel. Met een tweede regel: rijmt = 1 bij wat daarop
 // rijmt, ook via een laatste deel (spectrometer -> beter). Uitkomst: null (geen synoniemen) of
-// { woord, lemma, eigen, aantal, lijst: [[betekenis, woord, rijmt]] }; eigen: het woord heeft zelf ook
+// { woord, lemma, eigen, aantal, lijst: [[betekenis, woord, rijmt]] }; aantal is het totaal, de lijst
+// hooguit max lang; eigen: het woord heeft zelf ook
 // synoniemen (dunne: diarree), naast die van het grondwoord (dun).
 export function synoniemenBij(regel, partnerRegel = null, max = SYN_AANTAL) {
   const deel = rijmdeel(regel);

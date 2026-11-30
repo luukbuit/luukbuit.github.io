@@ -211,9 +211,9 @@
     <div class="balk" id="balk">
       <span class="aantal">
         <span class="label">max</span>
-        <button class="knop ikoon" id="minder" title="Minder woorden" aria-label="Minder woorden">−</button>
+        <button class="knop ikoon" id="minder" title="Minder rijmwoorden en synoniemen" aria-label="Minder rijmwoorden en synoniemen">−</button>
         <span id="max">100</span>
-        <button class="knop ikoon" id="meer" title="Meer woorden" aria-label="Meer woorden">+</button>
+        <button class="knop ikoon" id="meer" title="Meer rijmwoorden en synoniemen" aria-label="Meer rijmwoorden en synoniemen">+</button>
       </span>
     </div>
     <div class="zoekveld" id="zoekveld" hidden>
@@ -241,7 +241,7 @@ import {
   EditorView, EditorState, StateEffect, keymap, gutter, GutterMarker, highlightActiveLine, drawSelection,
   history, historyKeymap, defaultKeymap, undo, redo, undoDepth, redoDepth,
 } from "./editor.js?v=17ed15d6";  // ?v=: npm run bouw zet hier (en bij rijm.js en sql-wasm) de sha1, zodat de browser geen oude uit de cache gebruikt
-import { zetDatabase, rijmdeel, rijmenBij, synoniemenBij } from "./rijm.js?v=76975315";
+import { zetDatabase, rijmdeel, rijmenBij, synoniemenBij, synMax } from "./rijm.js?v=45c18646";
 
 const STAPPEN = [10, 20, 30, 50, 75, 100, 150, 200, 300, 500, 1000, 2000];
 const $ = (id) => document.getElementById(id);
@@ -366,12 +366,13 @@ function toonRijmen(doel, regel, gebruikt) {
 }
 
 // Synoniemen van het laatste woord van een regel, per betekenis (gescheiden door •), groen wat op
-// de partnerregel rijmt. Klikken gaat naar het woord, net als bij de rijmwoorden.
+// de partnerregel rijmt. Klikken gaat naar het woord, net als bij de rijmwoorden. Hoeveel er
+// staan, schaalt mee met − en + (synMax); is de lijst ingekort, dan zegt de kop "30 van 89".
 function toonSynoniemen(doel, regel, partnerRegel = null) {
-  const s = synoniemenBij(regel, partnerRegel);
+  const s = synoniemenBij(regel, partnerRegel, synMax(aantal));
   if (!s) return;
   const kp = el("p", "kop");
-  const tal = el("span", "tal", `${s.aantal} synoniemen`);
+  const tal = el("span", "tal", `${s.lijst.length < s.aantal ? `${s.lijst.length} van ` : ""}${s.aantal} synoniemen`);
   kp.append(el("b", "", `synoniemen van ${s.woord}`), " ", ...(s.lemma ? [el("span", "klank", s.eigen ? `(en ${s.lemma})` : `(via ${s.lemma})`)] : []), tal);
   const ws = el("div", "woorden synoniemen");
   s.lijst.forEach(([k, w, rijmend], i) => {
