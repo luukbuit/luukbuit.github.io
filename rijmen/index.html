@@ -118,10 +118,15 @@
     padding: 10px 12px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.12); line-height: 1.45;
   }
   .info a { color: inherit; white-space: nowrap; }
+  .info .omvang { display: block; margin-bottom: 6px; color: var(--tekst); }
+  .info .omvang:empty { display: none; }
   /* Zoeken met Cmd-F doorzoekt ook een dichte <details> en klapt hem open bij een treffer
      ("en", "uit", "data"). Met display: none is de tekst niet vindbaar zolang hij dicht is. */
   .info:not([open]) > div { display: none; }
-  .partner { margin: 4px 0 0; color: var(--grijs); font-style: italic; }
+  /* De regel waarop jouw regel moet rijmen, met het rijmwoord vet. */
+  .partner { margin: 18px 0 0; padding: 4px 0 4px 12px; border-left: 3px solid var(--accent); font-size: 1.05rem; }
+  .partner .label { display: block; color: var(--grijs); font-size: 0.8rem; }
+  .partner b { color: var(--accent); }
   .melding { color: var(--grijs); margin: 2px 0; }
   .kop { margin: 14px 0 8px; }
   .kop b { font-size: 1.1rem; }
@@ -170,7 +175,7 @@
     .info { position: absolute; right: 10px; bottom: 10px; }  /* binnen de pagina, die de zichtbare viewport volgt */
     .rijm { padding-bottom: 44px; }
     .melding { font-size: 0.82rem; margin: 0; line-height: 1.35; }
-    .partner { font-size: 0.85rem; margin: 2px 0 0; line-height: 1.35; }
+    .partner { font-size: 0.95rem; margin: 8px 0 0; padding: 2px 0 2px 10px; line-height: 1.35; }
     .kop { margin: 6px 0 2px; }
     .groep { margin: 2px 0; }
     .woorden button { padding: 2px 5px; }
@@ -222,6 +227,7 @@
   <details class="info">
     <summary title="Informatie" aria-label="Informatie">i</summary>
     <div>
+      <span id="omvang" class="omvang"></span>
       Bewerkte data uit <a href="https://kaikki.org/">Wiktionary</a> en
       <a href="https://github.com/hermitdave/FrequencyWords">FrequencyWords</a>,
       synoniemen ook uit <a href="https://github.com/MartenPostma/OpenDutchWordNet">Open Dutch WordNet</a>,
@@ -394,7 +400,6 @@ function tekenPaneel() {
   // Een aangeklikt woord, of terug/vooruit in de geschiedenis: het woord uit de url.
   const woord = bekeken();
   if (!volgCursor && woord) {
-    paneel.append(el("p", "melding", "Klik in je tekst of druk Esc om terug te gaan."));
     if (rijmdeel(woord)) { toonSynoniemen(paneel, woord); toonRijmen(paneel, woord, gebruikt); }
     return;
   }
@@ -402,8 +407,39 @@ function tekenPaneel() {
   zetUrl(tekenCursor(paneel, regels, c, gebruikt));
 }
 
+// De regel waarop jouw regel moet rijmen, met het rijmwoord vet: "rijmt op / in barre **tijden**".
+function partnerBlok(regel) {
+  const p = el("p", "partner"), d = rijmdeel(regel);
+  p.append(el("span", "label", "rijmt op"));
+  if (d) p.append(regel.slice(0, d.van), el("b", "", regel.slice(d.van, d.tot)), regel.slice(d.tot));
+  else p.append(regel);
+  return p;
+}
+
+// Het woord waarin de cursor staat, of null aan het einde van de regel (daarna alleen nog
+// spaties of leestekens): zet je de cursor in een woord, dan zie je dat woord, aan het einde het
+// schema. Na typen weer het schema, anders verspringt het paneel bij elke letter.
+let geklikt = false;
+function woordBijCursor() {
+  const sel = view.state.selection.main;
+  if (!sel.empty) return null;
+  const regel = view.state.doc.lineAt(sel.head), plek = sel.head - regel.from;
+  if (/^[\s\p{P}]*$/u.test(regel.text.slice(plek))) return null;
+  for (const m of regel.text.matchAll(/['’]?\p{L}[\p{L}'’-]*/gu))
+    if (m.index <= plek && plek <= m.index + m[0].length) return rijmdeel(m[0])?.woord ?? null;
+  return null;
+}
+
 // De rijmwoorden bij je cursor; geeft het woord waarvan het paneel de rijmwoorden toont (voor de url).
 function tekenCursor(paneel, regels, c, gebruikt) {
+  // Cursor in een woord gezet, met een klik of de pijltjes (niet aan het einde van de regel): de
+  // rijmwoorden bij dat woord.
+  const aangeklikt = geklikt && woordBijCursor();
+  if (aangeklikt) {
+    toonSynoniemen(paneel, aangeklikt);
+    toonRijmen(paneel, aangeklikt, gebruikt);
+    return aangeklikt;
+  }
   // Eén woord geselecteerd in de editor: de rijmwoorden daarbij (⌥-klik vervangt het woord).
   const sel = view.state.selection.main;
   if (!sel.empty) {
@@ -423,13 +459,13 @@ function tekenCursor(paneel, regels, c, gebruikt) {
   let bron = null;
   if (j >= 0) {
     if (heeftTekst) toonSynoniemen(paneel, huidig, regels[j]);
-    paneel.append(el("p", "partner", regels[j]));
+    paneel.append(partnerBlok(regels[j]));
     toonRijmen(paneel, bron = regels[j], gebruikt);
   } else if (heeftTekst) {
     toonSynoniemen(paneel, huidig);
     toonRijmen(paneel, bron = huidig, gebruikt);  // nieuw rijm: alternatieven voor je eigen woord
   } else if (!schema() && c.p > 1) {
-    paneel.append(el("p", "partner", regels[c.i - 1]));
+    paneel.append(partnerBlok(regels[c.i - 1]));
     toonRijmen(paneel, bron = regels[c.i - 1], gebruikt);
   } else {
     paneel.append(el("p", "melding", "Schrijf een regel; hier verschijnen de rijmwoorden."));
@@ -461,7 +497,7 @@ const view = new EditorView({
       // laten we aan de browser, Cmd-[ en Cmd-] zijn terug en vooruit.
       keymap.of([{ key: "Mod-k", run: () => { openZoek(); return true; } },
         { key: "Escape", run: () => {
-          if (!zoekveld.hidden) sluitZoek(); else if (!volgCursor) volgJeCursor(); else return false;
+          if (!zoekveld.hidden) sluitZoek(); else if (!volgCursor || geklikt) { geklikt = false; volgJeCursor(); } else return false;
           return true;
         } }, ...defaultKeymap.filter((b) => b.key !== "Mod-[" && b.key !== "Mod-]"),
         ...historyKeymap.filter((b) => b.key !== "Mod-u" && b.mac !== "Mod-Shift-u")]),
@@ -474,6 +510,8 @@ const view = new EditorView({
       rijmGoot,
       EditorView.updateListener.of((u) => {
         if (u.docChanged) bewaard.schrijf("tekst", u.state.doc.toString());
+        // Cursor verplaatst (klik of pijltjes), niet getypt: dan telt het woord waarin de cursor staat.
+        if (u.docChanged || u.selectionSet) geklikt = !u.docChanged;
         if (u.docChanged || u.selectionSet || u.transactions.some((t) => t.effects.some((e) => e.is(ververs)))) planPaneel();
         knoppen();
       }),
@@ -671,6 +709,11 @@ try {
   ]);
   db = new SQL.Database(data);
   zetDatabase(db);
+  // In de (i): hoeveel woorden en synoniemen de database heeft.
+  const tal = (sql) => db.exec(sql)[0].values[0][0].toLocaleString("nl-NL");
+  $("omvang").textContent = `${tal("SELECT count(*) FROM woord")} rijmwoorden, ` +
+    `${tal("SELECT count(*) FROM woord WHERE lemma IS NOT NULL OR id IN (SELECT woord FROM betekenis)")} met synoniemen ` +
+    "(eigen of van het grondwoord).";
   view.dispatch({ effects: ververs.of(null) });
 } catch (fout) {
   $("paneel").replaceChildren(el("p", "melding",
