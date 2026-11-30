@@ -329,9 +329,10 @@ function el(tag, klasse, tekst) {
   return e;
 }
 
-function kop(naam, klank, n) {
+// Kop boven een lijst rijmwoorden; is de lijst ingekort (− en +), dan "200 van 762 rijmwoorden".
+function kop(naam, klank, n, getoond = n) {
   const p = el("p", "kop");
-  p.append(el("b", "", naam), el("span", "klank mono", `[${klank}]`), el("span", "tal", `${n} rijmwoorden`));
+  p.append(el("b", "", naam), el("span", "klank mono", `[${klank}]`), el("span", "tal", `${getoond < n ? `${getoond} van ` : ""}${n} rijmwoorden`));
   return p;
 }
 
@@ -359,10 +360,10 @@ function toonRijmen(doel, regel, gebruikt) {
   const r = rijmenBij(regel, aantal);
   if (!r) return;
   if (!r.gevonden) { doel.append(el("p", "kop", `${r.naam} — niet gevonden`)); return; }
-  doel.append(kop(r.naam, r.klank, r.totaal));
+  doel.append(kop(r.naam, r.klank, r.totaal, r.lijst.length));
   if (r.totaal) doel.append(groepen(r.lijst, gebruikt));
   else doel.append(el("p", "melding", "(geen eigen rijmwoorden)"));
-  for (const a of r.aangevuld) doel.append(kop(`aangevuld via ${a.deel}`, a.klank, a.n), groepen(a.lijst, gebruikt));
+  for (const a of r.aangevuld) doel.append(kop(`aangevuld via ${a.deel}`, a.klank, a.n, a.lijst.length), groepen(a.lijst, gebruikt));
 }
 
 // Synoniemen van het laatste woord van een regel, per betekenis (gescheiden door •), groen wat op
