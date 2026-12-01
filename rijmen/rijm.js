@@ -80,10 +80,11 @@ export const SYN_AANTAL = synMax(200);
 // Is het woord een vorm van zijn grondwoord (doet: de hij-vorm van doen), dan staan de synoniemen
 // van het grondwoord in dezelfde vorm (maakt, verricht), als die bekend is. De eigen synoniemen
 // van het woord niet: verdriet is ook een vorm van verdrieten, maar lijden blijft lijden. rijmt
-// gaat over de getoonde vorm.
+// gaat over de getoonde vorm. s is MATERIALIZED: gk en t gebruiken hem allebei, en anders rekent
+// SQLite hem twee keer uit, één keer met een scan van heel betekenis (400 ms per woord in plaats van 2).
 const SYN = (n) => `WITH a AS (SELECT id FROM woord WHERE woord = :w UNION SELECT lemma FROM woord WHERE woord = :w AND lemma IS NOT NULL),
   ws AS (SELECT min(v.soort) soort FROM woord w JOIN vorm v ON v.lemma = w.lemma AND v.woord = w.id WHERE w.woord = :w),
-  s AS (SELECT g.groep, coalesce(f.woord, b.woord) woord, coalesce(b.rang, 999999) r,
+  s AS MATERIALIZED (SELECT g.groep, coalesce(f.woord, b.woord) woord, coalesce(b.rang, 999999) r,
            k.klank IN (${Array(n).fill(0).map((_, i) => ":k" + i).join(",")}) rijmt
     FROM a JOIN betekenis x ON x.woord = a.id JOIN betekenis g ON g.groep = x.groep JOIN woord b ON b.id = g.woord
     LEFT JOIN vorm v ON v.lemma = b.id AND v.soort = (SELECT soort FROM ws)
