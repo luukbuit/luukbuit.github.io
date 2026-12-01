@@ -332,7 +332,7 @@ function el(tag, klasse, tekst) {
 // Kop boven een lijst rijmwoorden; is de lijst ingekort (− en +), dan "200 van 762 rijmwoorden".
 function kop(naam, klank, n, getoond = n) {
   const p = el("p", "kop");
-  p.append(el("b", "", naam), el("span", "klank mono", `[${klank}]`), el("span", "tal", `${getoond < n ? `${getoond} van ` : ""}${n} rijmwoorden`));
+  p.append(el("b", "", naam), el("span", "klank mono", `[${klank}]`), el("span", "tal", `${getoond < n ? `${getoond} van ` : ""}${n} ${n === 1 ? "rijmwoord" : "rijmwoorden"}`));
   return p;
 }
 
@@ -373,7 +373,7 @@ function toonSynoniemen(doel, regel, partnerRegel = null) {
   const s = synoniemenBij(regel, partnerRegel, synMax(aantal));
   if (!s) return;
   const kp = el("p", "kop");
-  const tal = el("span", "tal", `${s.lijst.length < s.aantal ? `${s.lijst.length} van ` : ""}${s.aantal} synoniemen`);
+  const tal = el("span", "tal", `${s.lijst.length < s.aantal ? `${s.lijst.length} van ` : ""}${s.aantal} ${s.aantal === 1 ? "synoniem" : "synoniemen"}`);
   kp.append(el("b", "", `synoniemen van ${s.woord}`), " ", ...(s.lemma ? [el("span", "klank", s.eigen ? `(en ${s.lemma})` : `(via ${s.lemma})`)] : []), tal);
   const ws = el("div", "woorden synoniemen");
   s.lijst.forEach(([k, w, rijmend], i) => {
