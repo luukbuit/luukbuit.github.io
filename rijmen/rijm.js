@@ -34,22 +34,25 @@ function onthoud(soort, sleutel, f) {
 // tijd). Heeft het woord een geschatte klank, dan moet dat deel er hetzelfde klinken en geen
 // onbeklemtoonde uitgang zijn: houding niet via ding. Eindigt een woord dat niet in de database
 // staat op een onbeklemtoonde uitgang, dan moet het begin een woord of voorvoegsel zijn
-// (wandelings|tijd wel, kroe|lig en onverklaar|lijk niet).
+// (wandelings|tijd wel, kroe|lig en onverklaar|lijk niet). Een deel na een woord gaat voor een
+// langer deel, en na een woord zonder tussenklank eerst (meiden|avond, niet meid|e|navond).
 export const zoekSleutel = (w) => onthoud("sleutel", w, () => {
   const r = rijen("SELECT herkomst FROM woord WHERE woord = ?", [w]);
   if (r.length && r[0][0] !== 2) return w;
   const delen = [...w].map((_, i) => w.slice(i)).filter((d, i) => i > 0 && d.length >= 3 && bekend(d));
   if (r.length) return delen.find((d) => klankVan(w).endsWith(klankVan(d)) && !onbeklemtoond(klankVan(d))) ?? w;
-  return delen.find((d) => !/(lijk|ig|ing|nis)(e|en|er|s|ste)?$/.test(w) || samenstelling(w, d)) ?? null;
+  return delen.find((d) => samenstelling(w, d, [""])) ?? delen.find((d) => samenstelling(w, d))
+    ?? delen.find(() => !/(lijk|ig|ing|nis)(e|en|er|s|ste)?$/.test(w)) ?? null;
 });
 // Is w een samenstelling met zijn laatste deel d: is het begin een woord van minstens 3 letters
-// (eventueel met tussen-s/-e/-en/-er) of een voorvoegsel? Zoals bepaal_stammen in maak_database.py,
-// voor woorden die niet in de database staan: knuffel|tijd, liefde|s|vuur, weg|gekust.
+// (eventueel met tussen-s/-e/-en/-er na minstens 2 letters, niet z|en|uwen) of een voorvoegsel?
+// Zoals bepaal_stammen in maak_database.py, voor woorden die niet in de database staan:
+// knuffel|tijd, liefde|s|vuur, weg|gekust.
 const VOORVOEGSELS = new Set(("aan af achter al be bij binnen boven buiten door er ge her in mee mis na om on onder ont op " +
   "over rond samen te ter terug toe tussen uit ver voor weer weg").split(" "));
-const samenstelling = (w, d) => {
+const samenstelling = (w, d, tussen = ["", "s", "e", "en", "er"]) => {
   const b = w.slice(0, -d.length).replace(/-$/, "");
-  return VOORVOEGSELS.has(b) || b.length >= 3 && ["", "s", "e", "en", "er"].some((t) => b.endsWith(t) && bekend(b.slice(0, b.length - t.length)));
+  return VOORVOEGSELS.has(b) || b.length >= 3 && tussen.some((t) => b.length - t.length >= 2 && b.endsWith(t) && bekend(b.slice(0, b.length - t.length)));
 };
 export const bekend = (w) => onthoud("bekend", w, () => rijen("SELECT 1 FROM woord WHERE woord = ? AND herkomst < 2", [w]).length > 0);
 const lettergrepenVan = (w) => rijen("SELECT coalesce(lettergrepen, 0) FROM woord WHERE woord = ?", [w])[0]?.[0] ?? 0;
@@ -76,12 +79,14 @@ const VOLGORDE = `ORDER BY b.herkomst = 2 AND (b.lemma IS NULL OR coalesce(b.ran
 // Samenstellingen met het woord zelf (jaarvergadering bij vergadering, veranderen bij anderen)
 // staan apart in samenLijst: die komen helemaal achteraan, na het aanvullen en het slappe rijm.
 // zonder: het getypte woord, als dat via een laatste deel gaat (kregen via regen), want het rijmt
-// zelf ook op dat deel.
-const RIJM = (op) => `FROM woord a JOIN woord b ON b.klank = a.klank AND b.id <> a.id
-  WHERE a.woord = ? AND b.woord <> ? AND ${WOORD} AND coalesce(b.stam, b.id) ${op} coalesce(a.stam, a.id)`;
+// zelf ook op dat deel; zijn eigen samenstellingen zijn dan ook identiek rijm (bracht via acht:
+// gebracht, meegebracht).
+const RIJM = (op) => `FROM woord a JOIN woord b ON b.klank = a.klank AND b.id <> a.id LEFT JOIN woord z ON z.woord = ?
+  WHERE a.woord = ? AND b.woord <> ? AND ${WOORD}
+    AND coalesce(b.stam, b.id) ${op === "=" ? "IN" : "NOT IN"} (coalesce(a.stam, a.id), coalesce(z.stam, z.id, 0))`;
 const lijstMet = (op, w, max, zonder) => max > 0 ? onthoud("lijst" + op, [w, max, zonder].join("\u0000"), () => rijen(`SELECT coalesce(b.lettergrepen, 0), b.woord ${RIJM(op)}
-    ${VOLGORDE} LIMIT ?`, [w, zonder, max])) : [];
-const aantalMet = (op, w, zonder) => onthoud("aantal" + op, w + "\u0000" + zonder, () => rijen(`SELECT count(*) ${RIJM(op)}`, [w, zonder])[0][0]);
+    ${VOLGORDE} LIMIT ?`, [zonder, w, zonder, max])) : [];
+const aantalMet = (op, w, zonder) => onthoud("aantal" + op, w + "\u0000" + zonder, () => rijen(`SELECT count(*) ${RIJM(op)}`, [zonder, w, zonder])[0][0]);
 export const rijmlijst = (w, max, zonder = w) => lijstMet("<>", w, max, zonder), samenLijst = (w, max, zonder = w) => lijstMet("=", w, max, zonder);
 export const aantalRijm = (w, zonder = w) => aantalMet("<>", w, zonder), aantalSamen = (w, zonder = w) => aantalMet("=", w, zonder);
 
@@ -194,16 +199,28 @@ export const onbeklemtoond = (k) => /^(ɪŋ(s|ən|əs)?|lək(ə|ən|s)?|nɪs(ən
 // de klemtoon van het woord, dus het moet een echt woord zijn en geen stukje spelling: minstens 4
 // letters (spectrometer via meter, niet positie via tie, basis via sis, cola via ola), geen klank
 // die met ə begint (treinen niet via nen) en niet binnen een onbeklemtoonde uitgang van het woord
-// (houding niet via ding, kennis niet via nis: nɪs). En het deel begint waar in de uitspraak een
-// lettergreep begint (opGrens).
+// (houding niet via ding, kennis niet via nis: nɪs). En het woord is daar samengesteld (opDeelgrens).
 const draagtRijm = (w, k, d, dk) => d.length >= 4 && !dk.startsWith("ə") && !onbeklemtoond(dk)
-  && !slappeKlanken(k).some((u) => u.endsWith(dk)) && opGrens(w, d);
-// Een lettergreep pakt de medeklinker voor zijn klinker mee, dus een deel dat met een klinker begint
-// is een stukje spelling (car-na-val niet via aval, li-cha-men niet via amen, nog-maals); net als een
-// deel dat midden in ch begint (li-chaam niet via haam). Behalve als het begin een woord of
-// voorvoegsel is (verrassings|aanval, weder|opbouw).
-const opGrens = (w, d) => !/^[aeiouyàáâäèéêëìíîïòóôöùúûü]/.test(d) && !(d[0] === "h" && w.at(-d.length - 1) === "c")
-  || samenstelling(w, d);
+  && !slappeKlanken(k).some((u) => u.endsWith(dk)) && opDeelgrens(w, d);
+// Begint het deel waar het woord uit twee delen bestaat? Dan heeft het een bijklemtoon en rijmt het
+// (ei|land, spectro|meter, ant|woord); een lettergreep die alleen zo gespeld wordt niet (a|vond,
+// fami|lies, ie|mand, zom|bies). Zo is het als het begin een woord of voorvoegsel is
+// (verrassings|aanval, weder|opbouw), en anders alleen bij een deel dat met een medeklinker begint
+// (een lettergreep pakt de medeklinker voor zijn klinker mee: car-na-val niet via aval, nog-maals),
+// niet midden in ch (li-chaam niet via haam), en als de herkomst het zegt (kolom grens: ei|land, en
+// verder in de rest: weder|op|bouw) of als er drie medeklinkers samenkomen (ant|woord,
+// brain|stormen, count|down), wat binnen één deel bijna niet voorkomt. Eindigt het woord volgens de
+// herkomst op een achtervoegsel (grens = lengte: bast|aard, onvoorstel|baar), dan nooit.
+const KLINKER = "aeiouyàáâäèéêëìíîïòóôöùúûü";
+const opDeelgrens = (w, d) => {
+  const b = w.slice(0, -d.length), g = grensVan(w);
+  if (g === w.length) return false;
+  if (samenstelling(w, d)) return true;
+  if (KLINKER.includes(d[0]) || b.endsWith("c") && d[0] === "h") return false;
+  const medeklinkers = b.length - b.search(`[^${KLINKER}]*$`) + d.search(`[${KLINKER}]|$`);
+  return medeklinkers >= 3 || g !== null && (g === b.length || g < b.length && opDeelgrens(w.slice(g), d));
+};
+const grensVan = (w) => onthoud("grens", w, () => rijen("SELECT grens FROM woord WHERE woord = ?", [w])[0]?.[0] ?? null);
 
 // De klank van een woord en van zijn laatste delen die in het woord hetzelfde klinken en het rijm
 // kunnen dragen (draagtRijm), als [klank, deel], het woord zelf eerst: spectrometer -> [ometər,
