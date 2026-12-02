@@ -193,9 +193,9 @@
       <div class="rechts" id="rechts">
         <span class="samen">
           <label class="klein" for="schema">schema</label>
-          <select id="schema" title="Rijmschema per strofe">
+          <select id="schema" title="Rijmschema per strofe; de sonnetten over de hele tekst">
             <option>AABB</option><option>ABAB</option><option>ABBA</option><option>AABCCB</option><option>AABBA</option>
-            <option>AAAA</option><option value="">vrij</option>
+            <option>AAAA</option><option value="sonnet" title="ABBA ABBA CDC DCD">sonnet (klassiek)</option><option value="sonnet-vrij" title="ABBA CDDC EFE FEF">sonnet (vrij)</option><option value="shakespeare" title="ABAB CDCD EFEF GG">sonnet (Shakespeare)</option><option value="">vrij</option>
           </select>
         </span>
         <button class="knop ikoon" id="kopieer" title="Hele tekst kopiëren" aria-label="Hele tekst kopiëren"><svg class="kopie" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8.5" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H4A1.5 1.5 0 0 0 2.5 3.5v6A1.5 1.5 0 0 0 4 11h1.5"/></svg><svg class="vink" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></button>
@@ -259,18 +259,29 @@ const bewaard = {
 
 // ---------------------------------------------------------------- strofen en schema
 
-const schema = () => $("schema").value;
+// Een schema geldt per strofe (ABBA: elke strofe opnieuw), behalve de sonnetten: die tellen de
+// regels van de hele tekst, zonder witregels, want ze rijmen over de witregels heen (de kwatrijnen
+// van het klassieke sonnet op elkaar, de terzetten op elkaar; de witregels mogen ook weg).
+const HELE_TEKST = {
+  sonnet: "ABBAABBACDCDCD",       // klassiek (Petrarca): ABBA ABBA CDC DCD
+  "sonnet-vrij": "ABBACDDCEFEFEF",  // zoals Nijhoff: ABBA CDDC EFE FEF
+  shakespeare: "ABABCDCDEFEFGG",  // ABAB CDCD EFEF GG
+};
+const heel = () => HELE_TEKST[$("schema").value];
+const schema = () => heel() || $("schema").value;
 const letter = (p) => schema() ? schema()[(p - 1) % schema().length] : "";
 
 // De tekst ontleed: per regel de plaats in de strofe (0 = lege regel) en de eerste regel van de
 // strofe, en de regel van de cursor. Op een lege regel direct na een strofe schrijf je de
-// volgende regel van die strofe.
+// volgende regel van die strofe. Voor de sonnetten ook het hoeveelste niet-lege regel het is (nr)
+// en welke regels dat zijn (vol); op een lege regel schrijf je de volgende.
 const analyses = new WeakMap();
 function analyse(state) {
   if (analyses.has(state)) return analyses.get(state);
   const regels = state.doc.toString().split("\n");
-  const plaats = [], begin = [];
+  const plaats = [], begin = [], nr = [], vol = [];
   regels.forEach((r, i) => {
+    nr.push(r.trim() ? vol.push(i) : 0);
     if (!r.trim()) { plaats.push(0); begin.push(i + 1); return; }
     const p = i > 0 && plaats[i - 1] ? plaats[i - 1] + 1 : 1;
     plaats.push(p);
@@ -280,16 +291,20 @@ function analyse(state) {
   const c = plaats[i] ? { i, p: plaats[i], start: begin[i] }
     : i > 0 && plaats[i - 1] ? { i, p: plaats[i - 1] + 1, start: begin[i - 1] }
     : { i, p: 1, start: i };
-  const a = { regels, plaats, begin, c };
+  c.nr = nr[i] || vol.filter((j) => j < i).length + 1;
+  c.vol = vol;
+  const a = { regels, plaats, begin, nr, c };
   analyses.set(state, a);
   return a;
 }
 
-// De regel (index) waarop plaats p in een strofe vanaf `start` moet rijmen, of -1.
-function partner(start, p) {
-  const l = letter(p);
+// De regel (index) waarop de regel van de cursor moet rijmen, of -1. Per strofe: terug in de
+// strofe; bij een sonnet: terug in hetzelfde sonnet (na 14 regels begint een nieuw).
+function partner(c) {
+  const p = heel() ? c.nr : c.p, l = letter(p);
   if (!l || l === "X") return -1;
-  for (let j = p - 1; j >= 1; j--) if (letter(j) === l) return start + j - 1;
+  const eerste = heel() ? p - (p - 1) % schema().length : 1;
+  for (let j = p - 1; j >= eerste; j--) if (letter(j) === l) return heel() ? c.vol[j - 1] : c.start + j - 1;
   return -1;
 }
 
@@ -313,7 +328,7 @@ const rijmGoot = gutter({
   lineMarker(view, regel) {
     const a = analyse(view.state);
     const i = view.state.doc.lineAt(regel.from).number - 1;
-    const p = a.plaats[i] || (i === a.c.i ? a.c.p : 0);
+    const p = heel() ? a.nr[i] || (i === a.c.i ? a.c.nr : 0) : a.plaats[i] || (i === a.c.i ? a.c.p : 0);
     return p && letter(p) ? new Letter(letter(p), i === a.c.i) : null;
   },
   lineMarkerChange: (u) => u.docChanged || u.selectionSet || u.transactions.some((t) => t.effects.some((e) => e.is(ververs))),
@@ -462,7 +477,7 @@ function tekenCursor(paneel, regels, c, gebruikt) {
   }
   const huidig = regels[c.i] || "";
   const heeftTekst = !!rijmdeel(huidig);
-  const j = partner(c.start, c.p);
+  const j = partner(c);
 
   // Moet deze regel ergens op rijmen: de synoniemen van je eigen woord (groen wat daarop rijmt),
   // die regel, en de rijmwoorden daarbij.
@@ -675,7 +690,7 @@ greep.addEventListener("dblclick", () => zetLinks(0));
 smal.addEventListener("change", plaatsBediening);
 plaatsBediening();
 $("schema").addEventListener("change", () => {
-  bewaard.schrijf("schema", schema());
+  bewaard.schrijf("schema", $("schema").value);
   view.dispatch({ effects: ververs.of(null) });
   view.focus();
 });
