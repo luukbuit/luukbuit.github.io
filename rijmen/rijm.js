@@ -32,43 +32,75 @@ function onthoud(soort, sleutel, f) {
 
 // Het woord zelf als de klank bekend is, anders het langste bekende laatste deel (knuffeltijd ->
 // tijd). Heeft het woord een geschatte klank, dan moet dat deel er hetzelfde klinken en geen
-// onbeklemtoonde uitgang zijn: houding niet via ding.
+// onbeklemtoonde uitgang zijn: houding niet via ding. Eindigt een woord dat niet in de database
+// staat op een onbeklemtoonde uitgang, dan moet het begin een woord of voorvoegsel zijn
+// (wandelings|tijd wel, kroe|lig en onverklaar|lijk niet).
 export const zoekSleutel = (w) => onthoud("sleutel", w, () => {
   const r = rijen("SELECT herkomst FROM woord WHERE woord = ?", [w]);
   if (r.length && r[0][0] !== 2) return w;
-  for (let i = 1; i <= w.length - 3; i++) {
-    const d = w.slice(i);
-    if (!bekend(d)) continue;
-    if (!r.length) return d;
-    const dk = klankVan(d);
-    if (klankVan(w).endsWith(dk) && !onbeklemtoond(dk)) return d;
-  }
-  return r.length ? w : null;
+  const delen = [...w].map((_, i) => w.slice(i)).filter((d, i) => i > 0 && d.length >= 3 && bekend(d));
+  if (r.length) return delen.find((d) => klankVan(w).endsWith(klankVan(d)) && !onbeklemtoond(klankVan(d))) ?? w;
+  return delen.find((d) => !/(lijk|ig|ing|nis)(e|en|er|s|ste)?$/.test(w) || samenstelling(w, d)) ?? null;
 });
+// Is w een samenstelling met zijn laatste deel d: is het begin een woord van minstens 3 letters
+// (eventueel met tussen-s/-e/-en/-er) of een voorvoegsel? Zoals bepaal_stammen in maak_database.py,
+// voor woorden die niet in de database staan: knuffel|tijd, liefde|s|vuur, weg|gekust.
+const VOORVOEGSELS = new Set(("aan af achter al be bij binnen boven buiten door er ge her in mee mis na om on onder ont op " +
+  "over rond samen te ter terug toe tussen uit ver voor weer weg").split(" "));
+const samenstelling = (w, d) => {
+  const b = w.slice(0, -d.length).replace(/-$/, "");
+  return VOORVOEGSELS.has(b) || b.length >= 3 && ["", "s", "e", "en", "er"].some((t) => b.endsWith(t) && bekend(b.slice(0, b.length - t.length)));
+};
 export const bekend = (w) => onthoud("bekend", w, () => rijen("SELECT 1 FROM woord WHERE woord = ? AND herkomst < 2", [w]).length > 0);
+const lettergrepenVan = (w) => rijen("SELECT coalesce(lettergrepen, 0) FROM woord WHERE woord = ?", [w])[0]?.[0] ?? 0;
+// Is w een samenstelling met zijn sleutel (identiek rijm)? Wat maak_database.py daarover vond (de
+// stam): kerstfilmpje en filmpje wel, kregen en regen niet. Voor een woord dat niet in de database
+// staat dezelfde regel als daar (samenstelling): knuffeltijd en tijd wel, parijs en rijs niet.
+const zelfdeStam = (w, sleutel) => {
+  const r = rijen(`SELECT coalesce(a.stam, a.id) = coalesce(b.stam, b.id) FROM woord a JOIN woord b ON b.woord = ?
+    WHERE a.woord = ?`, [sleutel, w]);
+  return r.length ? r.every(([x]) => x) : samenstelling(w, sleutel);
+};
 export const klankVan = (w) => onthoud("klank", w, () => rijen("SELECT k.klank FROM woord w JOIN klank k ON k.id = w.klank WHERE w.woord = ?", [w])[0]?.[0]);
+
+// Geen losse letters en zeldzame afkortingen zonder klinker als rijmwoord (t en d bij zee, sm en
+// tm bij stem): die staan door de ondertitels hoog in de frequentielijst. Wel u en o, dat zijn
+// woorden, en gewone afkortingen (rang <= 10000: tv, cd, sms, wc, dj, pc).
+const WOORD = `(length(b.woord) > 1 OR b.woord IN ('u', 'o'))
+  AND (b.woord GLOB '*[aeiouyàáâäèéêëìíîïòóôöùúûü]*' OR coalesce(b.rang, 999999) <= 10000)`;
+// Op frequentie, maar achteraan: een geschatte klank (herkomst 2; een vervoegde vorm als zong of
+// bleven niet, die klopt vrijwel altijd) en een Engels leenwoord, tenzij gewoon (rang <= 20000).
+const VOLGORDE = `ORDER BY b.herkomst = 2 AND (b.lemma IS NULL OR coalesce(b.rang, 999999) > 20000),
+             b.engels AND coalesce(b.rang, 999999) > 20000, b.rang IS NULL, b.rang, b.woord`;
 
 // Samenstellingen met het woord zelf (jaarvergadering bij vergadering, veranderen bij anderen)
 // staan apart in samenLijst: die komen helemaal achteraan, na het aanvullen en het slappe rijm.
+// zonder: het getypte woord, als dat via een laatste deel gaat (kregen via regen), want het rijmt
+// zelf ook op dat deel.
 const RIJM = (op) => `FROM woord a JOIN woord b ON b.klank = a.klank AND b.id <> a.id
-  WHERE a.woord = ? AND coalesce(b.stam, b.id) ${op} coalesce(a.stam, a.id)`;
-const lijstMet = (op, w, max) => max > 0 ? onthoud("lijst" + op, w + "\u0000" + max, () => rijen(`SELECT coalesce(b.lettergrepen, 0), b.woord ${RIJM(op)}
-    ORDER BY b.herkomst = 2, b.engels AND coalesce(b.rang, 999999) > 20000,
-             b.rang IS NULL, b.rang, b.woord
-    LIMIT ?`, [w, max])) : [];
-const aantalMet = (op, w) => onthoud("aantal" + op, w, () => rijen(`SELECT count(*) ${RIJM(op)}`, [w])[0][0]);
-export const rijmlijst = (w, max) => lijstMet("<>", w, max), samenLijst = (w, max) => lijstMet("=", w, max);
-export const aantalRijm = (w) => aantalMet("<>", w), aantalSamen = (w) => aantalMet("=", w);
+  WHERE a.woord = ? AND b.woord <> ? AND ${WOORD} AND coalesce(b.stam, b.id) ${op} coalesce(a.stam, a.id)`;
+const lijstMet = (op, w, max, zonder) => max > 0 ? onthoud("lijst" + op, [w, max, zonder].join("\u0000"), () => rijen(`SELECT coalesce(b.lettergrepen, 0), b.woord ${RIJM(op)}
+    ${VOLGORDE} LIMIT ?`, [w, zonder, max])) : [];
+const aantalMet = (op, w, zonder) => onthoud("aantal" + op, w + "\u0000" + zonder, () => rijen(`SELECT count(*) ${RIJM(op)}`, [w, zonder])[0][0]);
+export const rijmlijst = (w, max, zonder = w) => lijstMet("<>", w, max, zonder), samenLijst = (w, max, zonder = w) => lijstMet("=", w, max, zonder);
+export const aantalRijm = (w, zonder = w) => aantalMet("<>", w, zonder), aantalSamen = (w, zonder = w) => aantalMet("=", w, zonder);
 
 // Slap rijm: woorden die rijmen op de onbeklemtoonde uitgang van een klank. houding (ɑudɪŋ)
-// rijmt slap op ding, ring en ontspring (ɪŋ), houdingen op dingen.
-const slappeKlanken = (k) => [...k].map((_, i) => k.slice(i)).filter((u, i) => i > 0 && onbeklemtoond(u));
-const SLAP = (n) => `FROM woord b JOIN klank k ON k.id = b.klank WHERE k.klank IN (${Array(n).fill("?").join(",")})`;
-export const slapLijst = (k, max) => { const u = slappeKlanken(k); return u.length && max > 0 ? rijen(`SELECT coalesce(b.lettergrepen, 0), b.woord ${SLAP(u.length)}
-    ORDER BY b.herkomst = 2, b.engels AND coalesce(b.rang, 999999) > 20000,
-             b.rang IS NULL, b.rang, b.woord
-    LIMIT ?`, [...u, max]) : []; };
-export const aantalSlap = (k) => { const u = slappeKlanken(k); return u.length ? rijen(`SELECT count(*) ${SLAP(u.length)}`, u)[0][0] : 0; };
+// rijmt slap op ding, ring en ontspring (ɪŋ), houdingen op dingen. Een klank begint bij de klinker,
+// dus -nis (nɪs) rijmt slap op vis en is (ɪs).
+const slappeKlanken = (k) => [...k].map((_, i) => k.slice(i)).filter((u, i) => i > 0 && onbeklemtoond(u))
+  .map((u) => u.replace(/^n/, ""));
+const SLAP = (n) => `FROM woord b JOIN klank k ON k.id = b.klank WHERE ${WOORD} AND k.klank IN (${Array(n).fill("?").join(",")})`;
+// Per stam één woord, het gewoonste: anders vullen vormen van hetzelfde woord (ging, uitging,
+// omging, doodging) het slappe rijm en blijft er geen plaats over voor "zelfde woord".
+export const slapLijst = (k, max, u = slappeKlanken(k)) => u.length && max > 0 ? rijen(`SELECT coalesce(b.lettergrepen, 0), b.woord
+    FROM (SELECT b.*, row_number() OVER (PARTITION BY coalesce(b.stam, b.id) ${VOLGORDE}) n ${SLAP(u.length)}) b
+    WHERE n = 1 ${VOLGORDE} LIMIT ?`, [...u, max]) : [];
+export const aantalSlap = (k, u = slappeKlanken(k)) => u.length ? rijen(`SELECT count(DISTINCT coalesce(b.stam, b.id)) ${SLAP(u.length)}`, u)[0][0] : 0;
+// Een woord dat niet in de database staat en geen bekend laatste deel heeft, maar wel eindigt op -ing
+// na een bekend woord of werkwoord (knuffel|ing, wiegel(en)|ing): de uitgang, waarop het slap rijmt.
+const ING = { ing: "ɪŋ", ings: "ɪŋs", ingen: "ɪŋən" };
+const ingUitgang = (w) => { const m = w.match(/^(.+?)(ing|ings|ingen)$/); return m && (bekend(m[1]) || bekend(m[1] + "en")) ? ING[m[2]] : null; };
 
 // Synoniemen van een woord, of als het er zelf geen heeft van zijn grondwoord (doet: die van doen), als [betekenis, woord, rijmt], per betekenis (de groep met het gewoonste woord eerst)
 // en daarbinnen op frequentie. rijmt is 1 als de klank in `klanken` staat; die woorden vallen nooit
@@ -104,38 +136,84 @@ export const lemmaVan = (w) => onthoud("lemma", w, () => rijen("SELECT l.woord F
 // ---------------------------------------------------------------- tekst
 
 // Het rijmwoord van een regel en de onbeklemtoonde woordjes erna: "ik voel me" -> voel (me),
-// "ik hou van je" -> hou (van je). Met de plek van het rijmwoord in de regel (van, tot), zodat
-// een klik op een rijmwoord het kan vervangen.
-const LOS = new Set(["je", "me", "ze", "we", "het", "er", "ie", "'t", "'m", "'k", "'r", "d'r", "'n"]);
+// "ik hou van je" -> hou (van je), "ik geef het aan je" -> geef (het aan je). Met de plek van het
+// rijmwoord in de regel (van, tot), zodat een klik op een rijmwoord het kan vervangen.
+const LOS = new Set(["je", "me", "ze", "we", "het", "er", "ie", "zich", "'t", "'m", "'k", "'r", "d'r", "'n"]);
 const VOORZETSEL = new Set("aan bij door in met naar om op tot uit van voor".split(" "));
 export function rijmdeel(regel) {
-  const w = [...regel.matchAll(/['’]?\p{L}[\p{L}'’-]*/gu)].map((m) => {
+  const w = [...regel.matchAll(/['’]?\p{L}[\p{L}\p{M}'’-]*|['’]?\d+(?:[.,:/]\d+)*%?/gu)].map((m) => {
     const ruw = m[0];
+    if (/\d/.test(ruw)) return { w: getalWoord(ruw.replace(/^['’]/, "")), van: m.index, tot: m.index + ruw.length };
     const achter = ruw.length - ruw.replace(/['’-]+$/, "").length;
     const voor = /^['’]\p{L}{2}/u.test(ruw) && achter < ruw.length - 1 ? 1 : 0;
-    return { w: ruw.slice(voor, ruw.length - achter).toLowerCase().replace(/’/g, "'"), van: m.index + voor, tot: m.index + ruw.length - achter };
+    const woord = ruw.slice(voor, ruw.length - achter).toLowerCase().normalize("NFC").replace(/’/g, "'");
+    return { w: zonderKlemtoon(woord), van: m.index + voor, tot: m.index + ruw.length - achter };
   }).filter((x) => x.w);
   const staart = [];
-  while (w.length > 1 && LOS.has(w[w.length - 1].w)) staart.unshift(w.pop().w);
-  if (staart.length && w.length > 1 && VOORZETSEL.has(w[w.length - 1].w)) staart.unshift(w.pop().w);
+  const los = () => { while (w.length > 1 && LOS.has(w[w.length - 1].w)) staart.unshift(w.pop().w); };
+  los();
+  if (staart.length && w.length > 1 && VOORZETSEL.has(w[w.length - 1].w)) { staart.unshift(w.pop().w); los(); }
   if (!w.length) return null;
   const r = w[w.length - 1];
   return { woord: r.w, staart: staart.join(" "), van: r.van, tot: r.tot };
+}
+
+// Klemtoontekens (jóú, dát, níet) weg, maar alleen als het woord zo niet bestaat en zonder wel:
+// één, café en rosé blijven staan. Trema's en andere accenten blijven altijd (coördinatie, crème).
+function zonderKlemtoon(w) {
+  if (!db || !/[áéíóúý]/.test(w) || klankVan(w)) return w;
+  const kaal = w.normalize("NFD").replace(/́/g, "").normalize("NFC");
+  return klankVan(kaal) ? kaal : w;
+}
+
+// Een getal zoals je het zingt: 17 -> zeventien, '69 -> negenenzestig. Alleen hele getallen tot
+// 9999; voor het rijm telt het laatste stuk, en dat ligt dan vast (1969 eindigt op negenenzestig,
+// of je nu negentienhonderd of negentien zingt). Een tijd, kommagetal, 100% of 007 blijft
+// staan zoals het is en is dus geen bekend woord: hoe je die zingt, raden we niet.
+const EEN = "nul één twee drie vier vijf zes zeven acht negen tien elf twaalf dertien veertien vijftien zestien zeventien achttien negentien".split(" ");
+const TIEN = ",,twintig,dertig,veertig,vijftig,zestig,zeventig,tachtig,negentig".split(",");
+function getalWoord(g) {
+  if (!/^(0|[1-9]\d{0,3})$/.test(g)) return g;
+  const n = +g, rest = n % 100;
+  let honderd = Math.floor(n / 100), duizend = 0;
+  if (honderd === 10 || honderd >= 20) { duizend = Math.floor(honderd / 10); honderd %= 10; } // 1969: negentienhonderd...
+  const eenheid = (x) => (x === 1 ? "een" : EEN[x]);
+  const tot100 = (x) => x < 20 ? EEN[x] : !(x % 10) ? TIEN[x / 10] :
+    eenheid(x % 10) + (/e$/.test(EEN[x % 10]) ? "ën" : "en") + TIEN[Math.floor(x / 10)];
+  return (duizend ? (duizend > 1 ? tot100(duizend) : "") + "duizend" : "") +
+    (honderd ? (honderd > 1 ? tot100(honderd) : "") + "honderd" : "") +
+    (rest === 1 && n > 1 ? "een" : rest || !n ? tot100(rest) : "");
 }
 export const naamVan = (d) => d.woord + (d.staart ? ` (${d.staart})` : "");
 
 // Een onbeklemtoonde uitgang (-ing, -lijk, -nis, -ig): daarlangs aanvullen of rijmen telt niet.
 export const onbeklemtoond = (k) => /^(ɪŋ(s|ən|əs)?|lək(ə|ən|s)?|nɪs(ən)?|əx(ə|ən)?)$/.test(k);
 
-// De klank van een woord en van zijn laatste delen die in het woord hetzelfde klinken, als
-// [klank, deel], het woord zelf eerst: spectrometer -> [ometər, spectrometer], [etər, meter].
+// Kan een laatste deel d (klank dk) van een woord met klank k het rijm dragen? Het deel ligt achter
+// de klemtoon van het woord, dus het moet een echt woord zijn en geen stukje spelling: minstens 4
+// letters (spectrometer via meter, niet positie via tie, basis via sis, cola via ola), geen klank
+// die met ə begint (treinen niet via nen) en niet binnen een onbeklemtoonde uitgang van het woord
+// (houding niet via ding, kennis niet via nis: nɪs). En het deel begint waar in de uitspraak een
+// lettergreep begint (opGrens).
+const draagtRijm = (w, k, d, dk) => d.length >= 4 && !dk.startsWith("ə") && !onbeklemtoond(dk)
+  && !slappeKlanken(k).some((u) => u.endsWith(dk)) && opGrens(w, d);
+// Een lettergreep pakt de medeklinker voor zijn klinker mee, dus een deel dat met een klinker begint
+// is een stukje spelling (car-na-val niet via aval, li-cha-men niet via amen, nog-maals); net als een
+// deel dat midden in ch begint (li-chaam niet via haam). Behalve als het begin een woord of
+// voorvoegsel is (verrassings|aanval, weder|opbouw).
+const opGrens = (w, d) => !/^[aeiouyàáâäèéêëìíîïòóôöùúûü]/.test(d) && !(d[0] === "h" && w.at(-d.length - 1) === "c")
+  || samenstelling(w, d);
+
+// De klank van een woord en van zijn laatste delen die in het woord hetzelfde klinken en het rijm
+// kunnen dragen (draagtRijm), als [klank, deel], het woord zelf eerst: spectrometer -> [ometər,
+// spectrometer], [etər, meter].
 export const deelKlanken = (w) => onthoud("delen", w, () => {
   const k = klankVan(w), uit = [[k, w]];
   for (let i = 1; i <= w.length - 3; i++) {
     const d = w.slice(i);
     if (!bekend(d)) continue;
     const dk = klankVan(d);
-    if (k.endsWith(dk) && !onbeklemtoond(dk)) uit.push([dk, d]);
+    if (k.endsWith(dk) && draagtRijm(w, k, d, dk)) uit.push([dk, d]);
   }
   return uit;
 });
@@ -143,10 +221,12 @@ export const deelKlanken = (w) => onthoud("delen", w, () => {
 // ---------------------------------------------------------------- wat het paneel toont
 
 // Rijmwoorden bij het laatste woord van een regel, aangevuld tot het maximum: eerst via steeds
-// kortere laatste delen die in het woord hetzelfde klinken (spectrometer -> meter), dan met slap
-// rijm (houding -> ding), dat zonder eigen kopje achter de echte rijmwoorden komt. Samenstellingen
+// kortere laatste delen die in het woord hetzelfde klinken en het rijm kunnen dragen (spectrometer ->
+// meter, zie draagtRijm), dan met slap rijm (houding -> ding), dat zonder eigen kopje achter de
+// echte rijmwoorden komt. Samenstellingen
 // met het woord zelf (identiek rijm: kerstfilmpje bij filmpje, bestelling bij voorstelling) staan
-// apart in samen en krijgen wat er daarna van het maximum over is.
+// apart in samen en krijgen wat er daarna van het maximum over is. Een onbekend woord op -ing
+// (knuffeling) krijgt alleen slap rijm (ingUitgang).
 // Uitkomst: null (geen woord), { naam, gevonden: false }, of { naam, gevonden: true, klank,
 // totaal, lijst, aangevuld: [{ deel, klank, n, lijst }], samen: { n, lijst } }; totaal telt de
 // rijmwoorden en het slappe rijm, niet samen; een lijst bevat [lettergrepen, woord].
@@ -154,9 +234,17 @@ export function rijmenBij(regel, aantal) {
   const deel = rijmdeel(regel);
   if (!deel) return null;
   const sleutel = zoekSleutel(deel.woord);
-  if (!sleutel) return { naam: naamVan(deel), gevonden: false };
+  if (!sleutel) {
+    const u = ingUitgang(deel.woord);
+    return u ? { naam: `${naamVan(deel)} (via -ing)`, gevonden: true, klank: u, totaal: aantalSlap(u, [u]), lijst: slapLijst(u, aantal, [u]),
+      aangevuld: [], samen: { n: 0, lijst: [] } } : { naam: naamVan(deel), gevonden: false };
+  }
   const klank = klankVan(sleutel);
-  const eigen = aantalRijm(sleutel);
+  // Gaat het woord via een laatste deel (kregen -> regen), dan hoort dat deel er zelf ook bij: als
+  // samenstelling bij identiek rijm (kerstfilmpje: filmpje), anders vooraan bij de rijmwoorden.
+  const via = sleutel === deel.woord ? [] : [[lettergrepenVan(sleutel), sleutel]];
+  const viaSamen = via.length && zelfdeStam(deel.woord, sleutel) ? via : [], viaRijm = viaSamen.length ? [] : via;
+  const eigen = aantalRijm(sleutel, deel.woord) + viaRijm.length;
 
   let rest = aantal - Math.min(eigen, aantal);
   const gehad = new Set([klank]), aangevuld = [];
@@ -164,7 +252,7 @@ export function rijmenBij(regel, aantal) {
     const d = sleutel.slice(i);
     if (!bekend(d)) continue;
     const dk = klankVan(d);
-    if (!klank.endsWith(dk) || gehad.has(dk) || onbeklemtoond(dk)) continue;
+    if (!klank.endsWith(dk) || gehad.has(dk) || !draagtRijm(sleutel, klank, d, dk)) continue;
     const n = aantalRijm(d);
     if (!n) continue;
     gehad.add(dk);
@@ -172,12 +260,13 @@ export function rijmenBij(regel, aantal) {
     rest -= Math.min(n, rest);
   }
 
-  const slap = aantalSlap(klank), totaal = eigen + slap;
+  const slap = aantalSlap(klank), totaal = eigen + slap, ruimte = rest - Math.min(slap, rest);
   return {
     naam: sleutel === deel.woord ? naamVan(deel) : `${naamVan(deel)} (via ${sleutel})`, gevonden: true, klank, totaal,
-    lijst: [...rijmlijst(sleutel, aantal), ...slapLijst(klank, rest)],
+    lijst: [...viaRijm.slice(0, aantal), ...rijmlijst(sleutel, aantal - viaRijm.length, deel.woord), ...slapLijst(klank, rest)],
     aangevuld,
-    samen: { n: aantalSamen(sleutel), lijst: samenLijst(sleutel, rest - Math.min(slap, rest)) },
+    samen: { n: aantalSamen(sleutel, deel.woord) + viaSamen.length,
+      lijst: [...viaSamen.slice(0, ruimte), ...samenLijst(sleutel, ruimte - viaSamen.length, deel.woord)] },
   };
 }
 
