@@ -90,7 +90,8 @@ export const aantalRijm = (w, zonder = w) => aantalMet("<>", w, zonder), aantalS
 // dus -nis (nɪs) rijmt slap op vis en is (ɪs).
 const slappeKlanken = (k) => [...k].map((_, i) => k.slice(i)).filter((u, i) => i > 0 && onbeklemtoond(u))
   .map((u) => u.replace(/^n/, ""));
-const SLAP = (n) => `FROM woord b JOIN klank k ON k.id = b.klank WHERE ${WOORD} AND k.klank IN (${Array(n).fill("?").join(",")})`;
+// Via de index op woord(klank): met een join op klank liep SQLite heel woord door (300 ms per regel).
+const SLAP = (n) => `FROM woord b WHERE b.klank IN (SELECT id FROM klank WHERE klank IN (${Array(n).fill("?").join(",")})) AND ${WOORD}`;
 // Per stam één woord, het gewoonste: anders vullen vormen van hetzelfde woord (ging, uitging,
 // omging, doodging) het slappe rijm en blijft er geen plaats over voor "zelfde woord".
 export const slapLijst = (k, max, u = slappeKlanken(k)) => u.length && max > 0 ? rijen(`SELECT coalesce(b.lettergrepen, 0), b.woord
