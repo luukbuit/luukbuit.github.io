@@ -241,7 +241,7 @@ import {
   EditorView, EditorState, StateEffect, keymap, gutter, GutterMarker, highlightActiveLine, drawSelection,
   history, historyKeymap, defaultKeymap, undo, redo, undoDepth, redoDepth,
 } from "./editor.js?v=17ed15d6";  // ?v=: npm run bouw zet hier (en bij rijm.js en sql-wasm) de sha1, zodat de browser geen oude uit de cache gebruikt
-import { zetDatabase, rijmdeel, rijmenBij, synoniemenBij, synMax } from "./rijm.js?v=202e4db9";
+import { zetDatabase, rijmdeel, rijmenBij, synoniemenBij, synMax } from "./rijm.js?v=569804d6";
 
 const STAPPEN = [10, 20, 30, 50, 75, 100, 150, 200, 300, 500, 1000, 2000];
 const $ = (id) => document.getElementById(id);
@@ -364,6 +364,15 @@ function toonRijmen(doel, regel, gebruikt) {
   if (r.totaal) doel.append(groepen(r.lijst, gebruikt));
   else doel.append(el("p", "melding", "(geen eigen rijmwoorden)"));
   for (const a of r.aangevuld) doel.append(kop(`aangevuld via ${a.deel}`, a.klank, a.n, a.lijst.length), groepen(a.lijst, gebruikt));
+  // Identiek rijm (kerstfilmpje bij filmpje) los onderaan, zonder lettergrepen: geen echt rijm.
+  if (r.samen.lijst.length) {
+    const p = el("p", "kop");
+    const n = r.samen.n, getoond = r.samen.lijst.length;
+    p.append(el("b", "", "zelfde woord"), el("span", "tal", ` ${getoond < n ? `${getoond} van ` : ""}${n}`));
+    const ws = el("div", "woorden");
+    for (const [, w] of r.samen.lijst) ws.append(el("button", gebruikt.has(w) ? "gebruikt" : "", w));
+    doel.append(p, ws);
+  }
 }
 
 // Synoniemen van het laatste woord van een regel, per betekenis (gescheiden door •), groen wat op

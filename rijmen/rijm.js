@@ -144,10 +144,12 @@ export const deelKlanken = (w) => onthoud("delen", w, () => {
 
 // Rijmwoorden bij het laatste woord van een regel, aangevuld tot het maximum: eerst via steeds
 // kortere laatste delen die in het woord hetzelfde klinken (spectrometer -> meter), dan met slap
-// rijm (houding -> ding), dat zonder eigen kopje achter de echte rijmwoorden komt, en daarna
-// samenstellingen met het woord zelf (veranderen bij anderen).
+// rijm (houding -> ding), dat zonder eigen kopje achter de echte rijmwoorden komt. Samenstellingen
+// met het woord zelf (identiek rijm: kerstfilmpje bij filmpje, bestelling bij voorstelling) staan
+// apart in samen en krijgen wat er daarna van het maximum over is.
 // Uitkomst: null (geen woord), { naam, gevonden: false }, of { naam, gevonden: true, klank,
-// totaal, lijst, aangevuld: [{ deel, klank, n, lijst }] }; een lijst bevat [lettergrepen, woord].
+// totaal, lijst, aangevuld: [{ deel, klank, n, lijst }], samen: { n, lijst } }; totaal telt de
+// rijmwoorden en het slappe rijm, niet samen; een lijst bevat [lettergrepen, woord].
 export function rijmenBij(regel, aantal) {
   const deel = rijmdeel(regel);
   if (!deel) return null;
@@ -170,11 +172,12 @@ export function rijmenBij(regel, aantal) {
     rest -= Math.min(n, rest);
   }
 
-  const slap = aantalSlap(klank), totaal = eigen + slap + aantalSamen(sleutel);
+  const slap = aantalSlap(klank), totaal = eigen + slap;
   return {
     naam: sleutel === deel.woord ? naamVan(deel) : `${naamVan(deel)} (via ${sleutel})`, gevonden: true, klank, totaal,
-    lijst: totaal ? [...rijmlijst(sleutel, aantal), ...slapLijst(klank, rest), ...samenLijst(sleutel, rest - Math.min(slap, rest))] : [],
+    lijst: [...rijmlijst(sleutel, aantal), ...slapLijst(klank, rest)],
     aangevuld,
+    samen: { n: aantalSamen(sleutel), lijst: samenLijst(sleutel, rest - Math.min(slap, rest)) },
   };
 }
 
