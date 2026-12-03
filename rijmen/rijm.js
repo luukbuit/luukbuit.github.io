@@ -95,8 +95,17 @@ const WOORD = `(length(b.woord) > 1 OR b.woord IN ('u', 'o')) AND b.tweeling IS 
   AND (b.woord GLOB '*[aeiouyàáâäèéêëìíîïòóôöùúûü]*' OR coalesce(b.rang, 999999) <= 10000)`;
 // Op frequentie, maar achteraan: een geschatte klank (herkomst 2; een vervoegde vorm als zong of
 // bleven niet, die klopt vrijwel altijd) en een Engels leenwoord, tenzij gewoon (rang <= 20000).
+// Een samenstelling telt alsof ze 5 keer zo zeldzaam is (SAMEN): ziekenhuis, zonsondergang,
+// levenslang en terugkomen schuiven achter gewone woorden als geruis, gezang en stromen, die in
+// liedjes vaker het rijmwoord zijn dan de ondertitels doen denken (controle/lied.mjs, beide sets).
+// Een woord met alleen een voorvoegsel voor zijn stam (gezang, gemoed, verdriet, berekening) is
+// geen samenstelling.
+const VOORVOEGSEL = "'be', 'ge', 'ver', 'ont', 'er', 'her', 'te', 'on', 'mis', 'onge', 'onbe', 'onver'";
+const SAMEN = `(SELECT substr(b.woord, 1, length(b.woord) - length(s.woord)) FROM woord s
+  WHERE s.id = b.stam AND substr(b.woord, -length(s.woord)) = s.woord) NOT IN (${VOORVOEGSEL})`;
 const VOLGORDE = `ORDER BY b.herkomst = 2 AND (b.lemma IS NULL OR coalesce(b.rang, 999999) > 20000),
-             b.engels AND coalesce(b.rang, 999999) > 20000, b.rang IS NULL, b.rang, b.woord`;
+             b.engels AND coalesce(b.rang, 999999) > 20000, b.rang IS NULL,
+             b.rang * (CASE WHEN ${SAMEN} THEN 5 ELSE 1 END), b.woord`;
 
 // Samenstellingen met het woord zelf (jaarvergadering bij vergadering, veranderen bij anderen)
 // staan apart in samenLijst: die komen helemaal achteraan, na het aanvullen en het slappe rijm.
@@ -154,7 +163,9 @@ export const SYN_AANTAL = synMax(200);
 // SQLite hem twee keer uit, één keer met een scan van heel betekenis (400 ms per woord in plaats van 2).
 const SYN = (n) => `WITH a AS (SELECT id FROM woord WHERE woord = :w UNION SELECT lemma FROM woord WHERE woord = :w AND lemma IS NOT NULL),
   ws AS (SELECT min(v.soort) soort FROM woord w JOIN vorm v ON v.lemma = w.lemma AND v.woord = w.id WHERE w.woord = :w),
-  s AS MATERIALIZED (SELECT g.groep, coalesce(f.woord, b.woord) woord, coalesce(b.rang, 999999) r,
+  s AS MATERIALIZED (SELECT g.groep, coalesce(f.woord, b.woord) woord,
+           -- kern 2: met de hand toegevoegd (correcties.txt), altijd binnen het maximum en vooraan.
+           CASE WHEN max(x.kern, g.kern) = 2 THEN 0 ELSE coalesce(b.rang, 999999) END r,
            k.klank IN (${Array(n).fill(0).map((_, i) => ":k" + i).join(",")}) rijmt,
            (1 - max(x.kern, g.kern)) * 10000000 + (x.woord <> e.id AND (SELECT soort FROM ws) <= 5) * 20000000 achter
     FROM a JOIN betekenis x ON x.woord = a.id JOIN betekenis g ON g.groep = x.groep JOIN woord b ON b.id = g.woord
