@@ -59,14 +59,14 @@ const middenInKlinker = (w, d) => {
   return /^[aeiouy]/.test(d) && /[aeiou]$/.test(b) && !(/i$/.test(b) && /^aa/.test(d));
 };
 // Is w een samenstelling met zijn laatste deel d: is het begin een woord van minstens 3 letters
-// (eventueel met tussen-s/-e/-en/-er na minstens 2 letters, niet z|en|uwen) of een voorvoegsel?
+// (eventueel met tussen-s/-e/-en/-er na een woord van minstens 3 letters, niet z|en|uwen of ma|e|stro) of een voorvoegsel?
 // Zoals bepaal_stammen in maak_database.py, voor woorden die niet in de database staan:
 // knuffel|tijd, liefde|s|vuur, weg|gekust.
 const VOORVOEGSELS = new Set(("aan af achter al be bij binnen boven buiten door er ge her in mee mis na om on onder ont op " +
   "over rond samen te ter terug toe tussen uit ver voor weer weg").split(" "));
 const samenstelling = (w, d, tussen = ["", "s", "e", "en", "er"]) => {
   const b = w.slice(0, -d.length).replace(/-$/, "");
-  return VOORVOEGSELS.has(b) || b.length >= 3 && tussen.some((t) => b.length - t.length >= 2 && b.endsWith(t) && bekend(b.slice(0, b.length - t.length)));
+  return VOORVOEGSELS.has(b) || b.length >= 3 && tussen.some((t) => b.length - t.length >= 3 && b.endsWith(t) && bekend(b.slice(0, b.length - t.length)));
 };
 export const bekend = (w) => onthoud("bekend", w, () => rijen("SELECT 1 FROM woord WHERE woord = ? AND herkomst < 2", [w]).length > 0);
 const lettergrepenVan = (w) => rijen("SELECT coalesce(lettergrepen, 0) FROM woord WHERE woord = ?", [w])[0]?.[0] ?? 0;
@@ -106,9 +106,13 @@ export const aantalRijm = (w, zonder = w) => aantalMet("<>", w, zonder), aantalS
 
 // Slap rijm: woorden die rijmen op de onbeklemtoonde uitgang van een klank. houding (ɑudɪŋ)
 // rijmt slap op ding, ring en ontspring (ɪŋ), houdingen op dingen. Een klank begint bij de klinker,
-// dus -nis (nɪs) rijmt slap op vis en is (ɪs).
-const slappeKlanken = (k) => [...k].map((_, i) => k.slice(i)).filter((u, i) => i > 0 && onbeklemtoond(u))
-  .map((u) => u.replace(/^n/, ""));
+// dus -nis (nɪs) rijmt slap op vis en is (ɪs). Ook een uitgang met een volle klinker na de klemtoon
+// (VOL: -baar, -heid, -schap, -zaam, -waarts, -maals): meestal draagt die zelf de klank (dankbaar:
+// ar, waarheid: ɛit), maar ligt de klemtoon op de stam, dan rijmt het woord slap op de uitgang
+// (onvoorSTELbaar op maar, ZELDzaam op naam, BLIJDschap op stap, NOORDwaarts op voorwaarts).
+const VOL = /^([bp]ar|hɛit|sxɑp|[sz]am|warts|mals)$/;
+const slappeKlanken = (k, vol = true) => [...k].map((_, i) => k.slice(i)).filter((u, i) => i > 0 && (onbeklemtoond(u) || vol && VOL.test(u)))
+  .map((u) => u.replace(/^(n|[bp]|h|sx|[sz]|w|m)(?=[aɛɪɑ])/, ""));
 // Via de index op woord(klank): met een join op klank liep SQLite heel woord door (300 ms per regel).
 const SLAP = (n) => `FROM woord b WHERE b.klank IN (SELECT id FROM klank WHERE klank IN (${Array(n).fill("?").join(",")})) AND ${WOORD}`;
 // Per stam één woord, het gewoonste: anders vullen vormen van hetzelfde woord (ging, uitging,
@@ -248,15 +252,24 @@ export const onbeklemtoond = (k) => /^(ɪŋ(s|ən|əs)?|lək(ə|ən|s)?|nɪs(ən
 // die met ə begint (treinen niet via nen) en niet binnen een onbeklemtoonde uitgang van het woord
 // (houding niet via ding, kennis niet via nis: nɪs). En het woord is daar samengesteld (opDeelgrens).
 const draagtRijm = (w, k, d, dk) => d.length >= 4 && !dk.startsWith("ə") && !onbeklemtoond(dk)
-  && !slappeKlanken(k).some((u) => u.endsWith(dk)) && opDeelgrens(w, d);
+  && !slappeKlanken(k, false).some((u) => u.endsWith(dk)) && !kortInGrondwoord(w, d) && opDeelgrens(w, d);
+// Een vorm vult aan zoals zijn grondwoord: is het deel daar korter dan 4 letters, dan telt het ook
+// in de vorm niet (hippies niet via pies: hippie, pie; tralies, smerissen, weduwen, oorlogen). Het
+// grondwoord: het lemma, het begin voor een korte uitgang volgens de herkomst (tragedie|s), of het
+// woord zonder -s of -en.
+const kortInGrondwoord = (w, d) => {
+  const b = w.slice(0, -d.length), g = grensVan(w);
+  return [lemmaVan(w), g !== null && w.length - g < 3 && w.slice(0, g), w.endsWith("s") && w.slice(0, -1), w.endsWith("en") && w.slice(0, -2)]
+    .some((x) => x && x !== w && x.startsWith(b) && x.length - b.length < 4 && bekend(x));
+};
 // Begint het deel waar het woord uit twee delen bestaat? Dan heeft het een bijklemtoon en rijmt het
 // (ei|land, spectro|meter, ant|woord); een lettergreep die alleen zo gespeld wordt niet (a|vond,
 // fami|lies, ie|mand, zom|bies). Zo is het als het begin een woord of voorvoegsel is
 // (verrassings|aanval, weder|opbouw), en anders alleen bij een deel dat met een medeklinker begint
 // (een lettergreep pakt de medeklinker voor zijn klinker mee: car-na-val niet via aval, nog-maals),
 // niet midden in ch (li-chaam niet via haam), en als de herkomst het zegt (kolom grens: ei|land, en
-// verder in de rest: weder|op|bouw) of als er drie medeklinkers samenkomen (ant|woord,
-// brain|stormen, count|down), wat binnen één deel bijna niet voorkomt. Eindigt het woord volgens de
+// verder in de rest: weder|op|bouw) of als er drie medeklinkers samenkomen, ook voor de grens
+// (ant|woord, brain|stormen, count|down; niet bi|stro, mae|stro), wat binnen één deel bijna niet voorkomt. Eindigt het woord volgens de
 // herkomst op een achtervoegsel (grens = lengte: bast|aard, onvoorstel|baar), dan nooit. Noemt de
 // herkomst een grens, dan gaat die voor een begin dat toevallig een woord is: n|iemand niet via
 // nie|mand, goeden|avond niet via goede|navond (een grens vóór een uitgang als antwoord|en telt niet).
@@ -268,7 +281,7 @@ const opDeelgrens = (w, d) => {
   if (samenstelling(w, d)) return true;
   if (KLINKER.includes(d[0]) || b.endsWith("c") && d[0] === "h") return false;
   const medeklinkers = b.length - b.search(`[^${KLINKER}]*$`) + d.search(`[${KLINKER}]|$`);
-  return medeklinkers >= 3 || g === b.length;
+  return medeklinkers >= 3 && !KLINKER.includes(b.at(-1)) || g === b.length;
 };
 const grensVan = (w) => onthoud("grens", w, () => rijen("SELECT grens FROM woord WHERE woord = ?", [w])[0]?.[0] ?? null);
 
@@ -328,10 +341,12 @@ export function rijmenBij(regel, aantal) {
     rest -= Math.min(n, rest);
   }
 
-  const slap = aantalSlap(klank), totaal = eigen + slap, ruimte = rest - Math.min(slap, rest);
+  // Geen slap rijm op een klank die al via een deel kwam (ondenkbaar via denkbaar: ar).
+  const u = slappeKlanken(klank).filter((k) => !gehad.has(k));
+  const slap = aantalSlap(klank, u), totaal = eigen + slap, ruimte = rest - Math.min(slap, rest);
   return {
     naam: sleutel === deel.woord ? naamVan(deel) : `${naamVan(deel)} (via ${sleutel})`, gevonden: true, klank, totaal,
-    lijst: [...viaRijm.slice(0, aantal), ...rijmlijst(sleutel, aantal - viaRijm.length, deel.woord), ...slapLijst(klank, rest)],
+    lijst: [...viaRijm.slice(0, aantal), ...rijmlijst(sleutel, aantal - viaRijm.length, deel.woord), ...slapLijst(klank, rest, u)],
     aangevuld,
     samen: { n: aantalSamen(sleutel, deel.woord) + viaSamen.length,
       lijst: [...viaSamen.slice(0, ruimte), ...samenLijst(sleutel, ruimte - viaSamen.length, deel.woord)] },
