@@ -31,8 +31,9 @@ function onthoud(soort, sleutel, f) {
 }
 
 // Het woord zelf als de klank bekend is, anders het langste bekende laatste deel (knuffeltijd ->
-// tijd). Heeft het woord een geschatte klank, dan moet dat deel er hetzelfde klinken en geen
-// onbeklemtoonde uitgang zijn: houding niet via ding. Eindigt een woord dat niet in de database
+// tijd). Heeft het woord een geschatte klank, dan moet dat deel precies die klank hebben en geen
+// onbeklemtoonde uitgang zijn: houding niet via ding, en identificatie (asi) niet via tie (i), want
+// dan valt de klinker met de klemtoon weg. Eindigt een woord dat niet in de database
 // staat op een onbeklemtoonde uitgang, dan moet het begin een woord of voorvoegsel zijn
 // (wandelings|tijd wel, kroe|lig en onverklaar|lijk niet). Een deel na een woord gaat voor een
 // langer deel, en na een woord zonder tussenklank eerst (meiden|avond, niet meid|e|navond).
@@ -40,10 +41,23 @@ export const zoekSleutel = (w) => onthoud("sleutel", w, () => {
   const r = rijen("SELECT herkomst FROM woord WHERE woord = ?", [w]);
   if (r.length && r[0][0] !== 2) return w;
   const delen = [...w].map((_, i) => w.slice(i)).filter((d, i) => i > 0 && d.length >= 3 && bekend(d));
-  if (r.length) return delen.find((d) => klankVan(w).endsWith(klankVan(d)) && !onbeklemtoond(klankVan(d))) ?? w;
-  return delen.find((d) => samenstelling(w, d, [""])) ?? delen.find((d) => samenstelling(w, d))
-    ?? delen.find(() => !/(lijk|ig|ing|nis)(e|en|er|s|ste)?$/.test(w)) ?? null;
+  if (r.length) return delen.find((d) => klankVan(w) === klankVan(d) && !onbeklemtoond(klankVan(d))) ?? w;
+  const kan = delen.filter((d) => !onbeklemtoondDeel(w, d));
+  return kan.find((d) => samenstelling(w, d, [""])) ?? kan.find((d) => samenstelling(w, d))
+    ?? (/(lijk|ig|ing|nis)(e|en|er|s|ste)?$/.test(w) ? null : kan.find((d) => !middenInKlinker(w, d))) ?? null;
 });
+// Een laatste deel dat in een onbekend woord vrijwel altijd onbeklemtoond is: een klank die met ə
+// begint (queen niet via een) of, na een klinker, één lettergreep op -en, -er(s) of -els (londen
+// niet via den, lappen niet via pen, napels niet via els; gwen wel via wen); zo ook bij het schatten
+// in maak_database.py. Bij bekende woorden die zo eindigen, klopte zo'n deel 1 op de 50 keer. Is het
+// begin geen woord of voorvoegsel, dan ook niet midden in een klinker (pieter niet via eter, lauren
+// niet via uren; wel daan via aan, york via ork en sebastiaan via aan: i-aan zijn twee lettergrepen).
+const onbeklemtoondDeel = (w, d) => klankVan(d).startsWith("ə")
+  || /^[^aeiouy]*e(n|rs?|ls)$/.test(d) && /[aeiouy]/.test(w.slice(0, -d.length));
+const middenInKlinker = (w, d) => {
+  const b = w.slice(0, -d.length);
+  return /^[aeiouy]/.test(d) && /[aeiou]$/.test(b) && !(/i$/.test(b) && /^aa/.test(d));
+};
 // Is w een samenstelling met zijn laatste deel d: is het begin een woord van minstens 3 letters
 // (eventueel met tussen-s/-e/-en/-er na minstens 2 letters, niet z|en|uwen) of een voorvoegsel?
 // Zoals bepaal_stammen in maak_database.py, voor woorden die niet in de database staan:
@@ -129,7 +143,10 @@ const SYN = (n) => `WITH a AS (SELECT id FROM woord WHERE woord = :w UNION SELEC
       AND x.woord NOT IN (SELECT id FROM woord WHERE woord = :w)
     LEFT JOIN woord f ON f.id = v.woord
     JOIN klank k ON k.id = coalesce(f.klank, b.klank)
-    WHERE b.id NOT IN a AND coalesce(f.woord, b.woord) <> :w),
+    WHERE b.id NOT IN a AND coalesce(f.woord, b.woord) <> :w
+      -- Bij een werkwoordsvorm geen synoniem van het grondwoord zonder vorm van die soort: dat is een
+      -- infinitief (liep: uitkomen) of een zelfstandig naamwoord (kuste: hoofdkussen).
+      AND NOT (f.woord IS NULL AND (SELECT soort FROM ws) <= 5 AND x.woord NOT IN (SELECT id FROM woord WHERE woord = :w))),
   gk AS (SELECT groep, min(r) * 1000000 + groep k FROM s GROUP BY groep),
   t AS (SELECT s.woord, min(s.r) r, max(s.rijmt) rijmt, min(gk.k) k FROM s JOIN gk USING (groep) GROUP BY s.woord)`;
 export const synoniemen = (w, klanken, max = SYN_AANTAL) => rijen(`${SYN(klanken.length)}
@@ -144,16 +161,18 @@ export const lemmaVan = (w) => onthoud("lemma", w, () => rijen("SELECT l.woord F
 // Het rijmwoord van een regel en de onbeklemtoonde woordjes erna: "ik voel me" -> voel (me),
 // "ik hou van je" -> hou (van je), "ik geef het aan je" -> geef (het aan je). Met de plek van het
 // rijmwoord in de regel (van, tot), zodat een klik op een rijmwoord het kan vervangen.
-const LOS = new Set(["je", "me", "ze", "we", "het", "er", "ie", "zich", "'t", "'m", "'k", "'r", "d'r", "'n"]);
+// Ook "maar" en "'s" als partikel (kom maar, kijk 's) en 't en 'm zonder apostrof (ik weet t).
+const LOS = new Set(["je", "me", "ze", "we", "het", "er", "ie", "zich", "'t", "'m", "'k", "'r", "d'r", "'n", "'s", "t", "m", "maar"]);
 const VOORZETSEL = new Set("aan bij door in met naar om op tot uit van voor".split(" "));
 export function rijmdeel(regel) {
-  const w = [...regel.matchAll(/['’]?\p{L}[\p{L}\p{M}'’-]*|['’]?\d+(?:[.,:/]\d+)*%?/gu)].map((m) => {
+  // Een getal met rangtelwoorduitgang (1e, 2de, 21ste) hoort erbij; <3 is een hartje, geen getal.
+  const w = [...regel.matchAll(/['’]?\p{L}[\p{L}\p{M}'’-]*|(?<![<\d])['’]?\d+(?:[.,:/]\d+)*(?:%|(?:ste|de|e)(?!\p{L}))?/gu)].map((m) => {
     const ruw = m[0];
     if (/\d/.test(ruw)) return { w: getalWoord(ruw.replace(/^['’]/, "")), van: m.index, tot: m.index + ruw.length };
     const achter = ruw.length - ruw.replace(/['’-]+$/, "").length;
     const voor = /^['’]\p{L}{2}/u.test(ruw) && achter < ruw.length - 1 ? 1 : 0;
     const woord = ruw.slice(voor, ruw.length - achter).toLowerCase().normalize("NFC").replace(/’/g, "'");
-    return { w: zonderKlemtoon(woord), van: m.index + voor, tot: m.index + ruw.length - achter };
+    return { w: zonderRek(zonderKlemtoon(woord)), van: m.index + voor, tot: m.index + ruw.length - achter };
   }).filter((x) => x.w);
   const staart = [];
   const los = () => { while (w.length > 1 && LOS.has(w[w.length - 1].w)) staart.unshift(w.pop().w); };
@@ -161,7 +180,8 @@ export function rijmdeel(regel) {
   if (staart.length && w.length > 1 && VOORZETSEL.has(w[w.length - 1].w)) { staart.unshift(w.pop().w); los(); }
   if (!w.length) return null;
   const r = w[w.length - 1];
-  return { woord: r.w, staart: staart.join(" "), van: r.van, tot: r.tot };
+  // Aan het eind is een het telwoord, ook zonder accenten (ik wil er nog een, een voor een).
+  return { woord: r.w === "een" ? "één" : r.w, staart: staart.join(" "), van: r.van, tot: r.tot };
 }
 
 // Klemtoontekens (jóú, dát, níet) weg, maar alleen als het woord zo niet bestaat en zonder wel:
@@ -172,13 +192,40 @@ function zonderKlemtoon(w) {
   return klankVan(kaal) ? kaal : w;
 }
 
+// Uitgerekt geschreven (neeeee, jaaa, nooooit, hallooo): bestaat het woord niet, dan mag een letter
+// die drie keer of vaker staat, of aa, ii of uu aan het eind (jaa), terug naar één of twee keer.
+// Het gewoonste woord met een klinker wint (zooo: zo, niet zoo; mmm wordt geen m). Een onbekende
+// samentrekking op 's zonder apostrof als dat een woord is (hoe's: hoes).
+function zonderRek(w) {
+  if (!db || klankVan(w)) return w;
+  if (/\p{L}'s$/u.test(w) && klankVan(w.replace("'", ""))) return w.replace("'", ""); // hoe's: hoes
+  if (!/(\p{L})\1\1|([aiu])\2$/u.test(w)) return w;
+  let opties = [""];
+  for (const [stuk] of w.matchAll(/(.)\1*/gsu)) {
+    const korter = stuk.length > 1 ? [stuk[0], stuk.slice(0, 2)] : [stuk];
+    opties = opties.flatMap((o) => korter.map((k) => o + k));
+    if (opties.length > 64) return w;
+  }
+  opties = opties.filter((o) => [...o].some((c) => KLINKER.includes(c)));
+  if (!opties.length) return w;
+  return rijen(`SELECT woord FROM woord WHERE woord IN (${opties.map(() => "?").join(",")})
+    ORDER BY rang IS NULL, rang, woord LIMIT 1`, opties)[0]?.[0] ?? w;
+}
+
 // Een getal zoals je het zingt: 17 -> zeventien, '69 -> negenenzestig. Alleen hele getallen tot
 // 9999; voor het rijm telt het laatste stuk, en dat ligt dan vast (1969 eindigt op negenenzestig,
 // of je nu negentienhonderd of negentien zingt). Een tijd, kommagetal, 100% of 007 blijft
 // staan zoals het is en is dus geen bekend woord: hoe je die zingt, raden we niet.
 const EEN = "nul één twee drie vier vijf zes zeven acht negen tien elf twaalf dertien veertien vijftien zestien zeventien achttien negentien".split(" ");
 const TIEN = ",,twintig,dertig,veertig,vijftig,zestig,zeventig,tachtig,negentig".split(",");
+// Met een rangtelwoorduitgang (1e, 2de, 8ste): eerste, tweede, derde, achtste, twintigste, honderdste.
 function getalWoord(g) {
+  const [, getal, rang] = g.match(/^(.*?)(ste|de|e)?$/);
+  if (rang && /^(0|[1-9]\d{0,3})$/.test(getal)) {
+    const t = getalWoord(getal);
+    return /(één|een)$/.test(t) ? t.replace(/(één|een)$/, "eerste") : /drie$/.test(t) ? t.replace(/drie$/, "derde")
+      : /(acht|tig|honderd|duizend)$/.test(t) ? t + "ste" : t + "de";
+  }
   if (!/^(0|[1-9]\d{0,3})$/.test(g)) return g;
   const n = +g, rest = n % 100;
   let honderd = Math.floor(n / 100), duizend = 0;
@@ -210,15 +257,18 @@ const draagtRijm = (w, k, d, dk) => d.length >= 4 && !dk.startsWith("ə") && !on
 // niet midden in ch (li-chaam niet via haam), en als de herkomst het zegt (kolom grens: ei|land, en
 // verder in de rest: weder|op|bouw) of als er drie medeklinkers samenkomen (ant|woord,
 // brain|stormen, count|down), wat binnen één deel bijna niet voorkomt. Eindigt het woord volgens de
-// herkomst op een achtervoegsel (grens = lengte: bast|aard, onvoorstel|baar), dan nooit.
+// herkomst op een achtervoegsel (grens = lengte: bast|aard, onvoorstel|baar), dan nooit. Noemt de
+// herkomst een grens, dan gaat die voor een begin dat toevallig een woord is: n|iemand niet via
+// nie|mand, goeden|avond niet via goede|navond (een grens vóór een uitgang als antwoord|en telt niet).
 const KLINKER = "aeiouyàáâäèéêëìíîïòóôöùúûü";
 const opDeelgrens = (w, d) => {
   const b = w.slice(0, -d.length), g = grensVan(w);
-  if (g === w.length) return false;
+  if (g === w.length || g !== null && g > b.length && w.length - g >= 3 && bekend(w.slice(g))) return false;
+  if (g !== null && g < b.length) return opDeelgrens(w.slice(g), d);
   if (samenstelling(w, d)) return true;
   if (KLINKER.includes(d[0]) || b.endsWith("c") && d[0] === "h") return false;
   const medeklinkers = b.length - b.search(`[^${KLINKER}]*$`) + d.search(`[${KLINKER}]|$`);
-  return medeklinkers >= 3 || g !== null && (g === b.length || g < b.length && opDeelgrens(w.slice(g), d));
+  return medeklinkers >= 3 || g === b.length;
 };
 const grensVan = (w) => onthoud("grens", w, () => rijen("SELECT grens FROM woord WHERE woord = ?", [w])[0]?.[0] ?? null);
 
