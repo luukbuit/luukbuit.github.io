@@ -55,8 +55,11 @@ export const zoekSleutel = (w) => onthoud("sleutel", w, () => {
 // in maak_database.py. Bij bekende woorden die zo eindigen, klopte zo'n deel 1 op de 50 keer. Is het
 // begin geen woord of voorvoegsel, dan ook niet midden in een klinker (pieter niet via eter, lauren
 // niet via uren; wel daan via aan, york via ork en sebastiaan via aan: i-aan zijn twee lettergrepen).
+// Een -ie na een dubbele medeklinker is een onbeklemtoond verkleinwoord (pakkie, schattie, honnie,
+// meissie): niet via kie, tie of nie (rijmden op nee en die), wel via akkie of assie.
 const onbeklemtoondDeel = (w, d) => klankVan(d).startsWith("ə")
-  || /^[^aeiouy]*e(n|rs?|ls)$/.test(d) && /[aeiouy]/.test(w.slice(0, -d.length));
+  || /^[^aeiouy]*e(n|rs?|ls)$/.test(d) && /[aeiouy]/.test(w.slice(0, -d.length))
+  || /^[^aeiouy]*ies?$/.test(d) && /(([^aeiouy])\2|ck)ies?$/.test(w);
 const middenInKlinker = (w, d) => {
   const b = w.slice(0, -d.length);
   return /^[aeiouy]/.test(d) && /[aeiou]$/.test(b) && !(/i$/.test(b) && /^aa/.test(d));
@@ -85,8 +88,10 @@ export const klankVan = (w) => onthoud("klank", w, () => rijen("SELECT k.klank F
 
 // Geen losse letters en zeldzame afkortingen zonder klinker als rijmwoord (t en d bij zee, sm en
 // tm bij stem): die staan door de ondertitels hoog in de frequentielijst. Wel u en o, dat zijn
-// woorden, en gewone afkortingen (rang <= 10000: tv, cd, sms, wc, dj, pc).
-const WOORD = `(length(b.woord) > 1 OR b.woord IN ('u', 'o'))
+// woorden, en gewone afkortingen (rang <= 10000: tv, cd, sms, wc, dj, pc). Van een spellingtweeling
+// (vind/vindt, beloofd/belooft: zelfde grondwoord en klank) alleen de gewoonste; zie tweelingen in
+// maak_database.py.
+const WOORD = `(length(b.woord) > 1 OR b.woord IN ('u', 'o')) AND b.tweeling IS NULL
   AND (b.woord GLOB '*[aeiouyàáâäèéêëìíîïòóôöùúûü]*' OR coalesce(b.rang, 999999) <= 10000)`;
 // Op frequentie, maar achteraan: een geschatte klank (herkomst 2; een vervoegde vorm als zong of
 // bleven niet, die klopt vrijwel altijd) en een Engels leenwoord, tenzij gewoon (rang <= 20000).
@@ -188,20 +193,27 @@ export const lemmaVan = (w) => onthoud("lemma", w, () => rijen("SELECT l.woord F
 // Het rijmwoord van een regel en de onbeklemtoonde woordjes erna: "ik voel me" -> voel (me),
 // "ik hou van je" -> hou (van je), "ik geef het aan je" -> geef (het aan je). Met de plek van het
 // rijmwoord in de regel (van, tot), zodat een klik op een rijmwoord het kan vervangen.
-// Ook "maar" en "'s" als partikel (kom maar, kijk 's) en 't en 'm zonder apostrof (ik weet t).
-const LOS = new Set(["je", "me", "ze", "we", "het", "er", "ie", "zich", "'t", "'m", "'k", "'r", "d'r", "'n", "'s", "t", "m", "maar"]);
+// Ook "maar" en "'s" als partikel (kom maar, kijk 's, ook gespeld als 'ns en es) en 't en 'm zonder
+// apostrof (ik weet t). Niet "eens": dat is ook beklemtoond (ik ben het met je eens).
+const LOS = new Set(["je", "me", "ze", "we", "het", "er", "ie", "zich", "'t", "'m", "'k", "'r", "d'r", "'n", "'s", "ns", "es", "t", "m", "maar"]);
 const VOORZETSEL = new Set("aan bij door in met naar om op tot uit van voor".split(" "));
 // Een herhaalteken aan het eind van een regel is geen rijmwoord: in de nacht (2x), [2x], x2, 2x, (bis).
 const HERHAAL = /\s*(?:[([]\s*(?:\d+\s*[x×]|[x×]\s*\d+|bis)\s*[)\]]|\d+[x×]|[x×]\d+)\s*$/iu;
+// Een ad-lib of echo tussen haakjes achter de regel (backing vocals) ook niet: ik ben de baas (yeah),
+// alleen (alleen). Alleen als er daarvoor nog een woord staat; een regel als (oh oh) blijft een regel.
+const ADLIB = /(?<=[\p{L}\p{N}].*?)\s*\([^()]*\)[\s\p{P}]*$/u;
 export function rijmdeel(regel) {
-  regel = regel.replace(HERHAAL, "");
+  for (let kaal; (kaal = regel.replace(HERHAAL, "").replace(ADLIB, "")) !== regel;) regel = kaal; // ook (2x) (yeah)
   // Een getal met rangtelwoorduitgang (1e, 2de, 21ste) hoort erbij; <3 is een hartje, geen getal.
-  const w = [...regel.matchAll(/['’]?\p{L}[\p{L}\p{M}'’-]*|(?<![<\d])['’]?\d+(?:[.,:/]\d+)*(?:%|(?:ste|de|e)(?!\p{L}))?/gu)].map((m) => {
+  // ie met een streepje aan het werkwoord vast (daar gaat-ie, zei-ie) is het onbeklemtoonde ie.
+  const w = [...regel.matchAll(/['’]?\p{L}[\p{L}\p{M}'’-]*|(?<![<\d])['’]?\d+(?:[.,:/]\d+)*(?:%|(?:ste|de|e)(?!\p{L}))?/gu)].flatMap((m) => {
     const ruw = m[0];
     if (/\d/.test(ruw)) return { w: getalWoord(ruw.replace(/^['’]/, "")), van: m.index, tot: m.index + ruw.length };
     const achter = ruw.length - ruw.replace(/['’-]+$/, "").length;
     const voor = /^['’]\p{L}{2}/u.test(ruw) && achter < ruw.length - 1 ? 1 : 0;
     const woord = ruw.slice(voor, ruw.length - achter).toLowerCase().normalize("NFC").replace(/’/g, "'");
+    const ie = woord.match(/^(.+)-ie$/);
+    if (ie && db && klankVan(ie[1])) return [{ w: ie[1], van: m.index + voor, tot: m.index + voor + ie[1].length }, { w: "ie" }];
     return { w: zonderRek(zonderKlemtoon(woord)), van: m.index + voor, tot: m.index + ruw.length - achter };
   }).filter((x) => x.w);
   const staart = [];
@@ -279,14 +291,16 @@ export const onbeklemtoond = (k) => /^(ɪŋ(s|ən|əs)?|lək(ə|ən|s)?|nɪs(ən
 // (houding niet via ding, kennis niet via nis: nɪs). En het woord is daar samengesteld (opDeelgrens).
 const draagtRijm = (w, k, d, dk) => d.length >= 4 && !dk.startsWith("ə") && !onbeklemtoond(dk)
   && !slappeKlanken(k, false).some((u) => u.endsWith(dk)) && !kortInGrondwoord(w, d) && opDeelgrens(w, d);
-// Een vorm vult aan zoals zijn grondwoord: is het deel daar korter dan 4 letters, dan telt het ook
-// in de vorm niet (hippies niet via pies: hippie, pie; tralies, smerissen, weduwen, oorlogen). Het
-// grondwoord: het lemma, het begin voor een korte uitgang volgens de herkomst (tragedie|s), of het
-// woord zonder -s of -en.
+// Een vorm vult aan zoals zijn grondwoord: is het deel daar korter dan 4 letters of geen woord, dan
+// telt het ook in de vorm niet (hippies niet via pies: hippie, pie; tralies, smerissen, weduwen,
+// oorlogen; weekenden niet via kenden: weekend, kend; predikt niet via dikt), tenzij de herkomst
+// van de vorm daar de grens noemt (een|heden: heid staat er niet in). Het grondwoord: het lemma, het
+// begin voor een korte uitgang volgens de herkomst (tragedie|s), of het woord zonder -s of -en.
 const kortInGrondwoord = (w, d) => {
   const b = w.slice(0, -d.length), g = grensVan(w);
   return [lemmaVan(w), g !== null && w.length - g < 3 && w.slice(0, g), w.endsWith("s") && w.slice(0, -1), w.endsWith("en") && w.slice(0, -2)]
-    .some((x) => x && x !== w && x.startsWith(b) && x.length - b.length < 4 && bekend(x));
+    .some((x) => x && x !== w && x.startsWith(b) && bekend(x)
+      && (x.length - b.length < 4 || g !== b.length && klankVan(x.slice(b.length)) === undefined));
 };
 // Begint het deel waar het woord uit twee delen bestaat? Dan heeft het een bijklemtoon en rijmt het
 // (ei|land, spectro|meter, ant|woord); een lettergreep die alleen zo gespeld wordt niet (a|vond,
@@ -418,8 +432,9 @@ export const letterVan = (keuze, p) => {
 };
 
 // Een regel zonder letters of cijfers (..., ***, een streepje) of met alleen een label tussen
-// blokhaken ([Refrein], [Couplet 2]) wordt niet gezongen: die telt als witregel.
-const geenRegel = (t) => !/[\p{L}\p{N}]/u.test(t) || /^\s*\[[^\]]*\]\s*$/.test(t);
+// blokhaken ([Refrein], [Couplet 2]) wordt niet gezongen: die telt als witregel. Zo ook een
+// herhaalteken op een eigen regel ((2x), x2, (bis)) onder een refrein: dat sluit het blok af.
+const geenRegel = (t) => !/[\p{L}\p{N}]/u.test(t) || /^\s*\[[^\]]*\]\s*$/.test(t) || !t.replace(HERHAAL, "").trim();
 
 // De tekst ontleed (regels: de regels van de tekst, i: de regel van de cursor, vanaf 0): per regel
 // de plaats in de strofe (0 = lege regel) en de eerste regel van de strofe. Op een lege regel direct
