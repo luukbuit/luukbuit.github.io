@@ -11,7 +11,7 @@ export function zetDatabase(d) {
   db = d;
   cache.clear();
   db.run("CREATE INDEX IF NOT EXISTS woord_woord ON woord(woord); CREATE INDEX IF NOT EXISTS woord_klank ON woord(klank); " +
-    "CREATE INDEX IF NOT EXISTS betekenis_woord ON betekenis(woord)");
+    "CREATE INDEX IF NOT EXISTS betekenis_woord ON betekenis(woord); CREATE INDEX IF NOT EXISTS vorm_woord ON vorm(woord)");
 }
 
 function rijen(sql, params = []) {
@@ -37,14 +37,17 @@ function onthoud(soort, sleutel, f) {
 // staat op een onbeklemtoonde uitgang, dan moet het begin een woord of voorvoegsel zijn
 // (wandelings|tijd wel, kroe|lig en onverklaar|lijk niet). Een deel na een woord gaat voor een
 // langer deel, en na een woord zonder tussenklank eerst (meiden|avond, niet meid|e|navond).
+// Na een streepje is het deel ook met 2 letters een woord, en ook op -ing een echt deel: make-up,
+// back-up, drive-in en nl-vertaling (woorden met een streepje staan niet in de database) via up, in
+// en vertaling.
 export const zoekSleutel = (w) => onthoud("sleutel", w, () => {
   const r = rijen("SELECT herkomst FROM woord WHERE woord = ?", [w]);
   if (r.length && r[0][0] !== 2) return w;
-  const delen = [...w].map((_, i) => w.slice(i)).filter((d, i) => i > 0 && d.length >= 3 && bekend(d));
+  const delen = [...w].map((_, i) => w.slice(i)).filter((d, i) => i > 0 && (d.length >= 3 || w[i - 1] === "-") && bekend(d));
   if (r.length) return delen.find((d) => klankVan(w) === klankVan(d) && !onbeklemtoond(klankVan(d))) ?? w;
   const kan = delen.filter((d) => !onbeklemtoondDeel(w, d));
   return kan.find((d) => samenstelling(w, d, [""])) ?? kan.find((d) => samenstelling(w, d))
-    ?? (/(lijk|ig|ing|nis)(e|en|er|s|ste)?$/.test(w) ? null : kan.find((d) => !middenInKlinker(w, d))) ?? null;
+    ?? (/(lijk|ig|ing|nis)(e|en|er|s|ste)?$/.test(w) && !w.includes("-") ? null : kan.find((d) => !middenInKlinker(w, d))) ?? null;
 });
 // Een laatste deel dat in een onbekend woord vrijwel altijd onbeklemtoond is: een klank die met ə
 // begint (queen niet via een) of, na een klinker, één lettergreep op -en, -er(s) of -els (londen
@@ -126,9 +129,15 @@ export const aantalSlap = (k, u = slappeKlanken(k)) => u.length ? rijen(`SELECT 
 const ING = { ing: "ɪŋ", ings: "ɪŋs", ingen: "ɪŋən" };
 const ingUitgang = (w) => { const m = w.match(/^(.+?)(ing|ings|ingen)$/); return m && (bekend(m[1]) || bekend(m[1] + "en")) ? ING[m[2]] : null; };
 
-// Synoniemen van een woord, of als het er zelf geen heeft van zijn grondwoord (doet: die van doen), als [betekenis, woord, rijmt], per betekenis (de groep met het gewoonste woord eerst)
+// Synoniemen van een woord, of als het er zelf geen heeft van zijn grondwoord (doet: die van doen), als [betekenis, woord, rijmt], per betekenis
 // en daarbinnen op frequentie. rijmt is 1 als de klank in `klanken` staat; die woorden vallen nooit
 // door het maximum af. Een woord met meer betekenissen staat alleen bij de eerste.
+// Volgorde van de betekenissen: eerst wat de bron van het woord zelf zegt (de pagina angst: vrees,
+// schrik; een synset van ODWN), dan de pagina's van andere woorden die het woord noemen, op het
+// paginawoord: de pagina benauwing (angst, druk, spanning) staat bij angst op de plaats van benauwing,
+// niet van druk. Binnen een groep eerst die woorden zelf (leugen: bedenksel, dan idee en gedachte),
+// dan op frequentie. Is het woord een werkwoordsvorm met eigen synoniemen (maan, toon, geluk), dan
+// die eerst en die van het werkwoord erna (maan: satelliet voor zet, drijf; verkeerd: fout voor geweest).
 // Het maximum schaalt mee met dat van de rijmwoorden (de − en + gelden voor het hele paneel):
 // 15 %, minstens 10; bij 200 rijmwoorden 30 synoniemen, bij 1000 er 150.
 export const synMax = (aantal) => Math.max(10, Math.round(aantal * 0.15));
@@ -141,20 +150,34 @@ export const SYN_AANTAL = synMax(200);
 const SYN = (n) => `WITH a AS (SELECT id FROM woord WHERE woord = :w UNION SELECT lemma FROM woord WHERE woord = :w AND lemma IS NOT NULL),
   ws AS (SELECT min(v.soort) soort FROM woord w JOIN vorm v ON v.lemma = w.lemma AND v.woord = w.id WHERE w.woord = :w),
   s AS MATERIALIZED (SELECT g.groep, coalesce(f.woord, b.woord) woord, coalesce(b.rang, 999999) r,
-           k.klank IN (${Array(n).fill(0).map((_, i) => ":k" + i).join(",")}) rijmt
+           k.klank IN (${Array(n).fill(0).map((_, i) => ":k" + i).join(",")}) rijmt,
+           (1 - max(x.kern, g.kern)) * 10000000 + (x.woord <> e.id AND (SELECT soort FROM ws) <= 5) * 20000000 achter
     FROM a JOIN betekenis x ON x.woord = a.id JOIN betekenis g ON g.groep = x.groep JOIN woord b ON b.id = g.woord
-    LEFT JOIN vorm v ON v.lemma = b.id AND v.soort = (SELECT soort FROM ws)
-      AND x.woord NOT IN (SELECT id FROM woord WHERE woord = :w)
+    LEFT JOIN woord e ON e.woord = :w
+    LEFT JOIN vorm v ON v.lemma = b.id AND v.soort = (SELECT soort FROM ws) AND x.woord <> e.id
     LEFT JOIN woord f ON f.id = v.woord
     JOIN klank k ON k.id = coalesce(f.klank, b.klank)
     WHERE b.id NOT IN a AND coalesce(f.woord, b.woord) <> :w
+      -- Geen vorm van hetzelfde werkwoord (soort 0-5 in VORMSOORTEN): dacht niet → gedacht, is niet →
+      -- zijn, zijn niet → is. Een meervoud of verkleinwoord mag wel (zaak: zaken, stel: stelletje), ook
+      -- als het daarnaast een werkwoordsvorm is (tranen: traan, waren: waar).
+      AND (coalesce(f.id, b.id) NOT IN (SELECT woord FROM vorm WHERE soort <= 5 AND lemma IN a
+                                        UNION SELECT lemma FROM vorm WHERE soort <= 5 AND woord IN a)
+        OR coalesce(f.id, b.id) IN (SELECT woord FROM vorm WHERE soort > 5 AND lemma IN a
+                                    UNION SELECT lemma FROM vorm WHERE soort > 5 AND woord IN a))
       -- Bij een werkwoordsvorm geen synoniem van het grondwoord zonder vorm van die soort: dat is een
-      -- infinitief (liep: uitkomen) of een zelfstandig naamwoord (kuste: hoofdkussen).
-      AND NOT (f.woord IS NULL AND (SELECT soort FROM ws) <= 5 AND x.woord NOT IN (SELECT id FROM woord WHERE woord = :w))),
-  gk AS (SELECT groep, min(r) * 1000000 + groep k FROM s GROUP BY groep),
-  t AS (SELECT s.woord, min(s.r) r, max(s.rijmt) rijmt, min(gk.k) k FROM s JOIN gk USING (groep) GROUP BY s.woord)`;
+      -- infinitief (liep: uitkomen) of een zelfstandig naamwoord (kuste: hoofdkussen). Bij een verbogen
+      -- bijvoeglijk naamwoord geen zelfstandig naamwoord: een synoniem met een meervoud of verkleinwoord
+      -- en geen enkele vorm van een bijvoeglijk naamwoord (arme: afdeling via de arm, gekke: mafkees). Een
+      -- bijvoeglijk naamwoord zonder die vorm (volwassen, onvolwassen) blijft staan, en ook een werkwoord:
+      -- dat is vaak een bijvoeglijk naamwoord op -en (eenzame: verlaten, ontspannen).
+      AND NOT (f.woord IS NULL AND x.woord <> e.id AND ((SELECT soort FROM ws) <= 5
+        OR (SELECT soort FROM ws) <= 11 AND EXISTS (SELECT 1 FROM vorm WHERE lemma = b.id AND soort >= 12)
+          AND NOT EXISTS (SELECT 1 FROM vorm WHERE lemma = b.id AND soort BETWEEN 6 AND 11)))),
+  gk AS (SELECT groep, min(r + achter) * 100000 + groep k FROM s GROUP BY groep),
+  t AS (SELECT s.woord, min(s.r) r, max(s.rijmt) rijmt, min(gk.k) k, min(s.achter) achter FROM s JOIN gk USING (groep) GROUP BY s.woord)`;
 export const synoniemen = (w, klanken, max = SYN_AANTAL) => rijen(`${SYN(klanken.length)}
-  SELECT k, woord, rijmt FROM (SELECT * FROM t ORDER BY rijmt DESC, r, woord LIMIT :max) ORDER BY k, r, woord`,
+  SELECT k, woord, rijmt FROM (SELECT * FROM t ORDER BY rijmt DESC, r, woord LIMIT :max) ORDER BY k, achter, r, woord`,
   { ":w": w, ":max": max, ...Object.fromEntries(klanken.map((k, i) => [":k" + i, k])) });
 export const aantalSyn = (w) => onthoud("synaantal", w, () => rijen(`${SYN(0)} SELECT count(*) FROM t`, { ":w": w })[0][0]);
 export const heeftEigenSyn = (w) => onthoud("syneigen", w, () => rijen("SELECT 1 FROM woord w JOIN betekenis b ON b.woord = w.id WHERE w.woord = ? LIMIT 1", [w]).length > 0);
@@ -168,7 +191,10 @@ export const lemmaVan = (w) => onthoud("lemma", w, () => rijen("SELECT l.woord F
 // Ook "maar" en "'s" als partikel (kom maar, kijk 's) en 't en 'm zonder apostrof (ik weet t).
 const LOS = new Set(["je", "me", "ze", "we", "het", "er", "ie", "zich", "'t", "'m", "'k", "'r", "d'r", "'n", "'s", "t", "m", "maar"]);
 const VOORZETSEL = new Set("aan bij door in met naar om op tot uit van voor".split(" "));
+// Een herhaalteken aan het eind van een regel is geen rijmwoord: in de nacht (2x), [2x], x2, 2x, (bis).
+const HERHAAL = /\s*(?:[([]\s*(?:\d+\s*[x×]|[x×]\s*\d+|bis)\s*[)\]]|\d+[x×]|[x×]\d+)\s*$/iu;
 export function rijmdeel(regel) {
+  regel = regel.replace(HERHAAL, "");
   // Een getal met rangtelwoorduitgang (1e, 2de, 21ste) hoort erbij; <3 is een hartje, geen getal.
   const w = [...regel.matchAll(/['’]?\p{L}[\p{L}\p{M}'’-]*|(?<![<\d])['’]?\d+(?:[.,:/]\d+)*(?:%|(?:ste|de|e)(?!\p{L}))?/gu)].map((m) => {
     const ruw = m[0];
@@ -364,4 +390,106 @@ export function synoniemenBij(regel, partnerRegel = null, max = SYN_AANTAL) {
   const p = partnerRegel && rijmdeel(partnerRegel), ps = p && zoekSleutel(p.woord);
   const lijst = synoniemen(deel.woord, ps ? [...new Set(deelKlanken(ps).map(([k]) => k))] : [], max);
   return { woord: deel.woord, lemma: lemmaVan(deel.woord), eigen: heeftEigenSyn(deel.woord), aantal: aantalSyn(deel.woord), lijst };
+}
+
+// ---------------------------------------------------------------- rijmschema (de schrijfpagina)
+
+// De keuze in de lijst schema van index.html: "AABB", "ABAB", ... , een sonnet, of "" (vrij).
+// Een schema geldt per strofe (ABBA: elke strofe opnieuw), behalve de sonnetten: die tellen de
+// regels van de hele tekst, zonder witregels, want ze rijmen over de witregels heen (de kwatrijnen
+// van het klassieke sonnet op elkaar, de terzetten op elkaar; de witregels mogen ook weg).
+export const HELE_TEKST = {
+  sonnet: "ABBAABBACDCDCD",       // klassiek (Petrarca): ABBA ABBA CDC DCD
+  "sonnet-vrij": "ABBACDDCEFEFEF",  // zoals Nijhoff: ABBA CDDC EFE FEF
+  shakespeare: "ABABCDCDEFEFGG",  // ABAB CDCD EFEF GG
+};
+const heleTekst = (keuze) => Object.hasOwn(HELE_TEKST, keuze);
+export const schemaVan = (keuze) => HELE_TEKST[keuze] ?? keuze ?? "";
+// De letter van de p-de regel (vanaf 1) van een strofe, of bij een sonnet van de tekst. Is een
+// strofe langer dan het schema, dan herhaalt het schema met nieuwe klanken: een couplet van acht
+// regels in AABB is AABBCCDD, in ABAB ABABCDCD (regel 5 rijmt niet terug op regel 2). Niet bij
+// AAAA (één klank per strofe) en de sonnetten (na 14 regels begint een nieuw sonnet).
+export const letterVan = (keuze, p) => {
+  const s = schemaVan(keuze);
+  if (!s) return "";
+  const l = s[(p - 1) % s.length], n = new Set(s).size;
+  if (heleTekst(keuze) || n === 1) return l;
+  return String.fromCharCode(65 + (l.charCodeAt(0) - 65 + Math.floor((p - 1) / s.length) * n) % 26);
+};
+
+// Een regel zonder letters of cijfers (..., ***, een streepje) of met alleen een label tussen
+// blokhaken ([Refrein], [Couplet 2]) wordt niet gezongen: die telt als witregel.
+const geenRegel = (t) => !/[\p{L}\p{N}]/u.test(t) || /^\s*\[[^\]]*\]\s*$/.test(t);
+
+// De tekst ontleed (regels: de regels van de tekst, i: de regel van de cursor, vanaf 0): per regel
+// de plaats in de strofe (0 = lege regel) en de eerste regel van de strofe. Op een lege regel direct
+// na een strofe schrijf je de volgende regel van die strofe. Voor de sonnetten ook het hoeveelste
+// niet-lege regel het is (nr) en welke regels dat zijn (c.vol); op een lege regel schrijf je de volgende.
+// c: de cursor, met zijn regel (i), plaats (p), de eerste regel van zijn strofe (start) en nr.
+export function strofen(regels, i) {
+  const plaats = [], begin = [], nr = [], vol = [];
+  regels.forEach((r, k) => {
+    nr.push(geenRegel(r) ? 0 : vol.push(k));
+    if (geenRegel(r)) { plaats.push(0); begin.push(k + 1); return; }
+    const p = k > 0 && plaats[k - 1] ? plaats[k - 1] + 1 : 1;
+    plaats.push(p);
+    begin.push(p === 1 ? k : begin[k - 1]);
+  });
+  const c = plaats[i] ? { i, p: plaats[i], start: begin[i] }
+    : i > 0 && plaats[i - 1] ? { i, p: plaats[i - 1] + 1, start: begin[i - 1] }
+    : { i, p: 1, start: i };
+  c.nr = nr[i] || vol.filter((j) => j < i).length + 1;
+  c.vol = vol;
+  return { regels, plaats, begin, nr, c };
+}
+
+// De regel (index) waarop de regel van de cursor moet rijmen, of -1. Per strofe: terug in de
+// strofe; bij een sonnet: terug in hetzelfde sonnet (na 14 regels begint een nieuw).
+export function partnerVan(a, keuze) {
+  const { c } = a, heel = heleTekst(keuze);
+  const p = heel ? c.nr : c.p, l = letterVan(keuze, p), s = schemaVan(keuze);
+  if (!l) return -1;
+  // Alleen in dezelfde herhaling van het schema (zie letterVan); bij AAAA in de hele strofe.
+  const eerste = new Set(s).size > 1 ? p - (p - 1) % s.length : 1;
+  for (let j = p - 1; j >= eerste; j--) if (letterVan(keuze, j) === l) return heel ? c.vol[j - 1] : c.start + j - 1;
+  return -1;
+}
+
+// De letter in de kantlijn bij regel i, of "". Op een lege regel direct onder een strofe staat de
+// letter van de regel die je daar gaat schrijven (alleen bij de cursor).
+export function letterVanRegel(a, i, keuze) {
+  const p = heleTekst(keuze) ? a.nr[i] || (i === a.c.i ? a.c.nr : 0) : a.plaats[i] || (i === a.c.i ? a.c.p : 0);
+  return p ? letterVan(keuze, p) : "";
+}
+
+// Wat het paneel bij de cursor toont (als er geen woord is aangeklikt of geselecteerd), als indexen
+// in de regels (-1: niets). Moet de regel ergens op rijmen: de synoniemen van je eigen woord (eigen;
+// groen wat op de partner rijmt), die regel (partner) en zijn rijmwoorden (bron). Anders de
+// rijmwoorden bij je eigen regel (nieuw rijm: alternatieven), of zonder schema op een lege regel
+// die bij de regel erboven.
+export function bijCursor(a, keuze) {
+  const { regels, c } = a, j = partnerVan(a, keuze), eigen = !geenRegel(regels[c.i] || "") && !!rijmdeel(regels[c.i]);
+  if (j >= 0) return { eigen, partner: j, bron: j };
+  if (eigen) return { eigen, partner: -1, bron: c.i };
+  if (!schemaVan(keuze) && c.p > 1) return { eigen, partner: c.i - 1, bron: c.i - 1 };
+  return { eigen, partner: -1, bron: -1 };
+}
+
+// Het woord waarin de cursor staat (plek: de plaats in de regel), of null aan het einde van de
+// regel (daarna alleen nog spaties of leestekens): zet je de cursor in een woord, dan zie je dat
+// woord, aan het einde het schema. Ook een getal, zoals je het zingt (17: zeventien).
+export function woordOpPlek(tekst, plek) {
+  if (/^[\s\p{P}]*$/u.test(tekst.slice(plek))) return null;
+  for (const m of tekst.matchAll(/['’]?\p{L}[\p{L}'’-]*|(?<![<\d])['’]?\d+(?:[.,:/]\d+)*(?:%|(?:ste|de|e)(?!\p{L}))?/gu))
+    if (m.index <= plek && plek <= m.index + m[0].length) return rijmdeel(m[0])?.woord ?? null;
+  return null;
+}
+
+// ⌥-klik op een rijmwoord: waar het in de regel (tekst) van de cursor komt, als { van, tot, invoeg }.
+// Het rijmwoord van de regel wordt vervangen, met hoofdletter als het oude er een had ("ik voel me"
+// -> "ik wil me"); is de regel leeg of eindigt hij op een spatie, dan komt het woord aan het eind.
+export function vervangRijmwoord(tekst, w) {
+  const d = rijmdeel(tekst);
+  if (!d || /\s$/.test(tekst)) return { van: tekst.length, tot: tekst.length, invoeg: w };
+  return { van: d.van, tot: d.tot, invoeg: /^\p{Lu}/u.test(tekst.slice(d.van)) ? w[0].toUpperCase() + w.slice(1) : w };
 }

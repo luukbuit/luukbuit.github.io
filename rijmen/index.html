@@ -241,7 +241,9 @@ import {
   EditorView, EditorState, StateEffect, keymap, gutter, GutterMarker, highlightActiveLine, drawSelection,
   history, historyKeymap, defaultKeymap, undo, redo, undoDepth, redoDepth,
 } from "./editor.js?v=17ed15d6";  // ?v=: npm run bouw zet hier (en bij rijm.js en sql-wasm) de sha1, zodat de browser geen oude uit de cache gebruikt
-import { zetDatabase, rijmdeel, rijmenBij, synoniemenBij, synMax } from "./rijm.js?v=4fac070b";
+import {
+  zetDatabase, rijmdeel, rijmenBij, synoniemenBij, synMax, strofen, letterVanRegel, bijCursor, woordOpPlek, vervangRijmwoord,
+} from "./rijm.js?v=6f3b8a51";
 
 const STAPPEN = [10, 20, 30, 50, 75, 100, 150, 200, 300, 500, 1000, 2000];
 const $ = (id) => document.getElementById(id);
@@ -259,53 +261,14 @@ const bewaard = {
 
 // ---------------------------------------------------------------- strofen en schema
 
-// Een schema geldt per strofe (ABBA: elke strofe opnieuw), behalve de sonnetten: die tellen de
-// regels van de hele tekst, zonder witregels, want ze rijmen over de witregels heen (de kwatrijnen
-// van het klassieke sonnet op elkaar, de terzetten op elkaar; de witregels mogen ook weg).
-const HELE_TEKST = {
-  sonnet: "ABBAABBACDCDCD",       // klassiek (Petrarca): ABBA ABBA CDC DCD
-  "sonnet-vrij": "ABBACDDCEFEFEF",  // zoals Nijhoff: ABBA CDDC EFE FEF
-  shakespeare: "ABABCDCDEFEFGG",  // ABAB CDCD EFEF GG
-};
-const heel = () => HELE_TEKST[$("schema").value];
-const schema = () => heel() || $("schema").value;
-const letter = (p) => schema() ? schema()[(p - 1) % schema().length] : "";
-
-// De tekst ontleed: per regel de plaats in de strofe (0 = lege regel) en de eerste regel van de
-// strofe, en de regel van de cursor. Op een lege regel direct na een strofe schrijf je de
-// volgende regel van die strofe. Voor de sonnetten ook het hoeveelste niet-lege regel het is (nr)
-// en welke regels dat zijn (vol); op een lege regel schrijf je de volgende.
+// Strofen, schema en partnerregel staan in rijm.js (strofen, partnerVan, bijCursor), zodat
+// controle/ ze met node kan testen. Hier alleen de tekst en de cursor uit de editor.
+const keuze = () => $("schema").value;
 const analyses = new WeakMap();
 function analyse(state) {
-  if (analyses.has(state)) return analyses.get(state);
-  const regels = state.doc.toString().split("\n");
-  const plaats = [], begin = [], nr = [], vol = [];
-  regels.forEach((r, i) => {
-    nr.push(r.trim() ? vol.push(i) : 0);
-    if (!r.trim()) { plaats.push(0); begin.push(i + 1); return; }
-    const p = i > 0 && plaats[i - 1] ? plaats[i - 1] + 1 : 1;
-    plaats.push(p);
-    begin.push(p === 1 ? i : begin[i - 1]);
-  });
-  const i = state.doc.lineAt(state.selection.main.head).number - 1;
-  const c = plaats[i] ? { i, p: plaats[i], start: begin[i] }
-    : i > 0 && plaats[i - 1] ? { i, p: plaats[i - 1] + 1, start: begin[i - 1] }
-    : { i, p: 1, start: i };
-  c.nr = nr[i] || vol.filter((j) => j < i).length + 1;
-  c.vol = vol;
-  const a = { regels, plaats, begin, nr, c };
-  analyses.set(state, a);
-  return a;
-}
-
-// De regel (index) waarop de regel van de cursor moet rijmen, of -1. Per strofe: terug in de
-// strofe; bij een sonnet: terug in hetzelfde sonnet (na 14 regels begint een nieuw).
-function partner(c) {
-  const p = heel() ? c.nr : c.p, l = letter(p);
-  if (!l || l === "X") return -1;
-  const eerste = heel() ? p - (p - 1) % schema().length : 1;
-  for (let j = p - 1; j >= eerste; j--) if (letter(j) === l) return heel() ? c.vol[j - 1] : c.start + j - 1;
-  return -1;
+  if (!analyses.has(state))
+    analyses.set(state, strofen(state.doc.toString().split("\n"), state.doc.lineAt(state.selection.main.head).number - 1));
+  return analyses.get(state);
 }
 
 // ---------------------------------------------------------------- kantlijn
@@ -327,9 +290,8 @@ const rijmGoot = gutter({
   class: "rijmgoot",
   lineMarker(view, regel) {
     const a = analyse(view.state);
-    const i = view.state.doc.lineAt(regel.from).number - 1;
-    const p = heel() ? a.nr[i] || (i === a.c.i ? a.c.nr : 0) : a.plaats[i] || (i === a.c.i ? a.c.p : 0);
-    return p && letter(p) ? new Letter(letter(p), i === a.c.i) : null;
+    const i = view.state.doc.lineAt(regel.from).number - 1, l = letterVanRegel(a, i, keuze());
+    return l ? new Letter(l, i === a.c.i) : null;
   },
   lineMarkerChange: (u) => u.docChanged || u.selectionSet || u.transactions.some((t) => t.effects.some((e) => e.is(ververs))),
   initialSpacer: () => new Letter("A", false),
@@ -412,7 +374,6 @@ function tekenPaneel() {
   if (!db) return;
   const paneel = $("paneel");
   paneel.replaceChildren();
-  const { regels, c } = analyse(view.state);
   const gebruikt = new Set((view.state.doc.toString().toLowerCase().match(/\p{L}[\p{L}'’-]*/gu) || []));
 
   // Zelf zoeken: het zoekveld gaat voor alles.
@@ -429,7 +390,7 @@ function tekenPaneel() {
     return;
   }
   volgCursor = true;
-  zetUrl(tekenCursor(paneel, regels, c, gebruikt));
+  zetUrl(tekenCursor(paneel, analyse(view.state), gebruikt));
 }
 
 // De regel waarop jouw regel moet rijmen, met het rijmwoord vet: "rijmt op / in barre **tijden**".
@@ -441,22 +402,18 @@ function partnerBlok(regel) {
   return p;
 }
 
-// Het woord waarin de cursor staat, of null aan het einde van de regel (daarna alleen nog
-// spaties of leestekens): zet je de cursor in een woord, dan zie je dat woord, aan het einde het
-// schema. Na typen weer het schema, anders verspringt het paneel bij elke letter.
+// Het woord waarin de cursor staat (woordOpPlek), of null aan het einde van de regel. Na typen
+// weer het schema, anders verspringt het paneel bij elke letter.
 let geklikt = false;
 function woordBijCursor() {
   const sel = view.state.selection.main;
   if (!sel.empty) return null;
-  const regel = view.state.doc.lineAt(sel.head), plek = sel.head - regel.from;
-  if (/^[\s\p{P}]*$/u.test(regel.text.slice(plek))) return null;
-  for (const m of regel.text.matchAll(/['’]?\p{L}[\p{L}'’-]*/gu))
-    if (m.index <= plek && plek <= m.index + m[0].length) return rijmdeel(m[0])?.woord ?? null;
-  return null;
+  const regel = view.state.doc.lineAt(sel.head);
+  return woordOpPlek(regel.text, sel.head - regel.from);
 }
 
 // De rijmwoorden bij je cursor; geeft het woord waarvan het paneel de rijmwoorden toont (voor de url).
-function tekenCursor(paneel, regels, c, gebruikt) {
+function tekenCursor(paneel, a, gebruikt) {
   // Cursor in een woord gezet, met een klik of de pijltjes (niet aan het einde van de regel): de
   // rijmwoorden bij dat woord.
   const aangeklikt = geklikt && woordBijCursor();
@@ -475,25 +432,14 @@ function tekenCursor(paneel, regels, c, gebruikt) {
       return gekozen;
     }
   }
-  const huidig = regels[c.i] || "";
-  const heeftTekst = !!rijmdeel(huidig);
-  const j = partner(c);
-
-  // Moet deze regel ergens op rijmen: de synoniemen van je eigen woord (groen wat daarop rijmt),
-  // die regel, en de rijmwoorden daarbij.
-  let bron = null;
-  if (j >= 0) {
-    if (heeftTekst) toonSynoniemen(paneel, huidig, regels[j]);
-    paneel.append(partnerBlok(regels[j]));
-    toonRijmen(paneel, bron = regels[j], gebruikt);
-  } else if (heeftTekst) {
-    toonSynoniemen(paneel, huidig);
-    toonRijmen(paneel, bron = huidig, gebruikt);  // nieuw rijm: alternatieven voor je eigen woord
-  } else if (!schema() && c.p > 1) {
-    paneel.append(partnerBlok(regels[c.i - 1]));
-    toonRijmen(paneel, bron = regels[c.i - 1], gebruikt);
-  }
-  return bron ? rijmdeel(bron)?.woord ?? "" : "";
+  // Volgens het schema (bijCursor): de synoniemen van je eigen woord (groen wat op de partner
+  // rijmt), de regel waarop je moet rijmen, en de rijmwoorden.
+  const t = bijCursor(a, keuze());
+  if (t.eigen) toonSynoniemen(paneel, a.regels[a.c.i], t.partner >= 0 ? a.regels[t.partner] : null);
+  if (t.partner >= 0) paneel.append(partnerBlok(a.regels[t.partner]));
+  if (t.bron < 0) return "";
+  toonRijmen(paneel, a.regels[t.bron], gebruikt);
+  return rijmdeel(a.regels[t.bron])?.woord ?? "";
 }
 
 // ---------------------------------------------------------------- editor
@@ -544,23 +490,16 @@ view.focus();
 view.dispatch({ selection: { anchor: view.state.doc.length } });
 window.rijmEditor = view;  // handig in de console en voor tests
 
-// ⌥-klik (Alt-klik) op een woord rechts: vervang het rijmwoord van de regel van je cursor (met hoofdletter als
-// het oude woord er een had). Is er tekst geselecteerd, dan vervangt het die; is de regel leeg of
-// eindigt hij op een spatie, dan komt het woord aan het eind. Ongedaan maken kan altijd.
+// ⌥-klik (Alt-klik) op een woord rechts: vervang het rijmwoord van de regel van je cursor
+// (vervangRijmwoord in rijm.js). Is er tekst geselecteerd, dan vervangt het die. Ongedaan maken kan altijd.
 function kiesWoord(w) {
   const s = view.state, sel = s.selection.main;
   let van, tot, invoeg = w;
   if (!sel.empty) {
     van = sel.from; tot = sel.to;
   } else {
-    const regel = s.doc.lineAt(sel.head);
-    const d = rijmdeel(regel.text);
-    if (!d || /\s$/.test(regel.text)) {
-      van = tot = regel.to;
-    } else {
-      van = regel.from + d.van; tot = regel.from + d.tot;
-      if (/^\p{Lu}/u.test(regel.text.slice(d.van))) invoeg = w[0].toUpperCase() + w.slice(1);
-    }
+    const regel = s.doc.lineAt(sel.head), v = vervangRijmwoord(regel.text, w);
+    van = regel.from + v.van; tot = regel.from + v.tot; invoeg = v.invoeg;
   }
   view.dispatch({ changes: { from: van, to: tot, insert: invoeg }, selection: { anchor: van + invoeg.length },
     userEvent: "input.rijmwoord", scrollIntoView: true });
