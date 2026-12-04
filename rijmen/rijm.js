@@ -47,8 +47,20 @@ export const zoekSleutel = (w) => onthoud("sleutel", w, () => {
   if (r.length) return delen.find((d) => klankVan(w) === klankVan(d) && !onbeklemtoond(klankVan(d))) ?? w;
   const kan = delen.filter((d) => !onbeklemtoondDeel(w, d));
   return kan.find((d) => samenstelling(w, d, [""])) ?? kan.find((d) => samenstelling(w, d))
-    ?? (/(lijk|ig|ing|nis)(e|en|er|s|ste)?$/.test(w) && !w.includes("-") ? null : kan.find((d) => !middenInKlinker(w, d))) ?? null;
+    ?? (/(lijk|ig|ing|nis)(e|en|er|s|ste)?$/.test(w) && !w.includes("-") ? null : kan.find((d) => !middenInKlinker(w, d))) ?? alsWoord(w);
 });
+// Een onbekend woord van één lettergreep met een klinker die in het Nederlands maar één klank heeft
+// (ij, ei, ui, aa, uu, eu) rijmt als het gewoonste bekende woord van één lettergreep met dezelfde
+// spelling na de beginmedeklinkers: heijn als zijn, gaal als taal. Oude spelling in namen: eij en ey
+// vóór een medeklinker zijn ij (Heijn, Heyn). Niet bij ee, oo, ie, oe en ou: die klinken in Engelse
+// woorden anders (queen, moon, soul), en daar is niet gevonden beter dan toevallig rijm.
+const alsWoord = (w) => {
+  const m = w.replace(/eij|ey(?=[^aeiouy])/g, "ij").match(/^[^aeiouy]*((ij|ei|ui|aa|uu|eu)[^aeiouy]*)$/);
+  if (!m) return null;
+  return rijen(`SELECT woord FROM woord WHERE woord LIKE ? AND woord <> ? AND herkomst < 2 AND NOT engels AND lettergrepen = 1
+    ORDER BY rang IS NULL, rang, woord`, ["%" + m[1], w]).map(([x]) => x)
+    .find((x) => /^[^aeiouy]*$/.test(x.slice(0, -m[1].length))) ?? null;
+};
 // Een laatste deel dat in een onbekend woord vrijwel altijd onbeklemtoond is: een klank die met ə
 // begint (queen niet via een) of, na een klinker, één lettergreep op -en, -er(s) of -els (londen
 // niet via den, lappen niet via pen, napels niet via els; gwen wel via wen); zo ook bij het schatten
@@ -396,7 +408,7 @@ export function rijmenBij(regel, aantal) {
   const u = slappeKlanken(klank).filter((k) => !gehad.has(k));
   const slap = aantalSlap(klank, u), totaal = eigen + slap, ruimte = rest - Math.min(slap, rest);
   return {
-    naam: sleutel === deel.woord ? naamVan(deel) : `${naamVan(deel)} (via ${sleutel})`, gevonden: true, klank, totaal,
+    naam: sleutel === deel.woord ? naamVan(deel) : `${naamVan(deel)} (${deel.woord.endsWith(sleutel) ? "via" : "als"} ${sleutel})`, gevonden: true, klank, totaal,
     lijst: [...viaRijm.slice(0, aantal), ...rijmlijst(sleutel, aantal - viaRijm.length, deel.woord), ...slapLijst(klank, rest, u)],
     aangevuld,
     samen: { n: aantalSamen(sleutel, deel.woord) + viaSamen.length,
