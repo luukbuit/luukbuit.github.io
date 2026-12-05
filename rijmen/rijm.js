@@ -49,8 +49,9 @@ export const zoekSleutel = (w) => onthoud("sleutel", w, () => {
   const kan = delen.filter((d) => !onbeklemtoondDeel(w, d));
   const deel = kan.find((d) => samenstelling(w, d, [""])) ?? kan.find((d) => samenstelling(w, d))
     ?? (/(lijk|ig|ing|nis)(e|en|er|s|ste)?$/.test(w) && !w.includes("-") ? null : kan.find((d) => !middenInKlinker(w, d)));
-  const naam = naamWoord(w);
-  return (naam && (!deel || klankVan(deel) !== klankVan(naam)) ? naam : deel) ?? alsWoord(w);
+  const nk = naamKlank(w);
+  if (nk) return deel && klankVan(deel) === nk ? deel : naamWoord(w) ?? (deel && nk.endsWith(klankVan(deel)) ? deel : null);
+  return deel ?? alsWoord(w);
 });
 // Een afkorting die je letter voor letter zegt: een onbekend woord van alleen medeklinkers, eventueel
 // met één klinker aan het eind (psv, kfc, klm, cda, fbi). Die rijmt op de naam van de laatste letter:
@@ -62,16 +63,20 @@ const LETTER = Object.fromEntries(("a aa a,b bee e,c cee e,d dee e,e ee e,f ef �
   .split(",").map((x) => { const [l, naam, klank] = x.split(" "); return [l, [naam, klank]]; }));
 const letters = (w) => /^[bcdfghjklmnpqrstvwxz]+[aeiouy]?$/.test(w) && w.length > 1
   && !(/^[bfghmprstz]+$/.test(w) && (/(.)\1/.test(w) || /^(hm|sh|pst|pft|pfft|st|ts|tsk|mhm|sht)$/.test(w)));
-export const gespeld = (w) => letters(w) && !naamWoord(w) ? [...w].map((l) => LETTER[l][0]).join("-") : null;
+export const gespeld = (w) => letters(w) && !naamKlank(w) ? [...w].map((l) => LETTER[l][0]).join("-") : null;
 // Het gewoonste woord met klank k.
 const klankWoord = (k) => rijen(`SELECT b.woord FROM klank k JOIN woord b ON b.klank = k.id AND b.herkomst < 2 AND NOT b.engels
   WHERE k.klank = ? AND ${WOORD} ORDER BY b.rang IS NULL, b.rang, b.woord LIMIT 1`, [k])[0]?.[0] ?? null;
 // Een eigennaam met een echte uitspraak (tabel naam: Groningen, Spanje, Lisa, Londen) rijmt als het
 // gewoonste woord met dezelfde klank: groningen als woningen, londen als vonden. De uitspraak gaat
 // voor een laatste deel met een andere klank (lunteren niet via teren, céline niet via line, achilles
-// niet via les); met dezelfde klank blijft het deel (amsterdam via dam).
-const naamWoord = (w) => rijen(`SELECT b.woord FROM naam n JOIN woord b ON b.klank = n.klank AND b.herkomst < 2 AND NOT b.engels
-  WHERE n.woord = ? AND ${WOORD} ORDER BY b.rang IS NULL, b.rang, b.woord LIMIT 1`, [w])[0]?.[0] ?? null;
+// niet via les); met dezelfde klank blijft het deel (amsterdam via dam). Rijmt er geen woord op de
+// klank van de naam, dan via een deel waarvan de klank aan het eind van die van de naam zit
+// (utrecht ytrɛxt via recht: echt), en anders niet gevonden (simon imɔn).
+const naamKlank = (w) => rijen("SELECT k.klank FROM naam n JOIN klank k ON k.id = n.klank WHERE n.woord = ?", [w])[0]?.[0];
+// Een Engels woord alleen als er geen ander is (een Engelse naam: brandon als random).
+const naamWoord = (w) => rijen(`SELECT b.woord FROM naam n JOIN woord b ON b.klank = n.klank AND b.herkomst < 2
+  WHERE n.woord = ? AND ${WOORD} ORDER BY b.engels, b.rang IS NULL, b.rang, b.woord LIMIT 1`, [w])[0]?.[0] ?? null;
 // Een onbekend woord van één lettergreep met een klinker die in het Nederlands maar één klank heeft
 // (ij, ei, ui, aa, uu, eu) rijmt als het gewoonste bekende woord van één lettergreep met dezelfde
 // spelling na de beginmedeklinkers: heijn als zijn, gaal als taal. Oude spelling in namen: eij en ey
