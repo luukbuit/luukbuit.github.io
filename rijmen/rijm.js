@@ -45,12 +45,26 @@ export const zoekSleutel = (w) => onthoud("sleutel", w, () => {
   if (r.length && r[0][0] !== 2) return w;
   const delen = [...w].map((_, i) => w.slice(i)).filter((d, i) => i > 0 && (d.length >= 3 || w[i - 1] === "-") && bekend(d));
   if (r.length) return delen.find((d) => klankVan(w) === klankVan(d) && !onbeklemtoond(klankVan(d))) ?? w;
+  if (letters(w)) return klankWoord(LETTER[w.at(-1)][1]);
   const kan = delen.filter((d) => !onbeklemtoondDeel(w, d));
   const deel = kan.find((d) => samenstelling(w, d, [""])) ?? kan.find((d) => samenstelling(w, d))
     ?? (/(lijk|ig|ing|nis)(e|en|er|s|ste)?$/.test(w) && !w.includes("-") ? null : kan.find((d) => !middenInKlinker(w, d)));
   const naam = naamWoord(w);
   return (naam && (!deel || klankVan(deel) !== klankVan(naam)) ? naam : deel) ?? alsWoord(w);
 });
+// Een afkorting die je letter voor letter zegt: een onbekend woord van alleen medeklinkers, eventueel
+// met één klinker aan het eind (psv, kfc, klm, cda, fbi). Die rijmt op de naam van de laatste letter:
+// psv (pee-es-vee) op zee, klm op hem, fbi (ef-bee-ie) op zie. Gaat voor de uitspraak in de tabel
+// naam, die soms Engels is (FBI, CIA). Niet bij klanknabootsingen: hmm, pff, brr, sst, pst.
+const LETTER = Object.fromEntries(("a aa a,b bee e,c cee e,d dee e,e ee e,f ef ɛf,g gee e,h haa a,i ie i,j jee e,k kaa a," +
+  "l el ɛl,m em ɛm,n en ɛn,o oo o,p pee e,q kuu y,r er ɛr,s es ɛs,t tee e,u uu y,v vee e,w wee e,x iks ɪks,y ij ɛi,z zet ɛt")
+  .split(",").map((x) => { const [l, naam, klank] = x.split(" "); return [l, [naam, klank]]; }));
+const letters = (w) => /^[bcdfghjklmnpqrstvwxz]+[aeiouy]?$/.test(w) && w.length > 1
+  && !(/^[bfghmprstz]+$/.test(w) && (/(.)\1/.test(w) || /^(hm|sh|pst|pft|pfft|st|ts|tsk|mhm|sht)$/.test(w)));
+export const gespeld = (w) => letters(w) ? [...w].map((l) => LETTER[l][0]).join("-") : null;
+// Het gewoonste woord met klank k.
+const klankWoord = (k) => rijen(`SELECT b.woord FROM klank k JOIN woord b ON b.klank = k.id AND b.herkomst < 2 AND NOT b.engels
+  WHERE k.klank = ? AND ${WOORD} ORDER BY b.rang IS NULL, b.rang, b.woord LIMIT 1`, [k])[0]?.[0] ?? null;
 // Een eigennaam met een echte uitspraak (tabel naam: Groningen, Spanje, Lisa, Londen) rijmt als het
 // gewoonste woord met dezelfde klank: groningen als woningen, londen als vonden. De uitspraak gaat
 // voor een laatste deel met een andere klank (lunteren niet via teren, céline niet via line, achilles
@@ -401,7 +415,7 @@ export function rijmenBij(regel, aantal) {
   if (sleutel !== deel.woord && !deel.woord.endsWith(sleutel)) {
     const u = slappeKlanken(klank).filter((k) => k !== klank);
     const n = aantalAlle(sleutel) + 1, slap = aantalSlap(klank, u);
-    return { naam: `${naamVan(deel)} (als ${sleutel})`, gevonden: true, klank, totaal: n + slap,
+    return { naam: `${naamVan(deel)} (${gespeld(deel.woord) ?? `als ${sleutel}`})`, gevonden: true, klank, totaal: n + slap,
       lijst: [[lettergrepenVan(sleutel), sleutel], ...alleLijst(sleutel, aantal - 1), ...slapLijst(klank, aantal - Math.min(n, aantal), u)],
       aangevuld: [], samen: { n: 0, lijst: [] } };
   }
