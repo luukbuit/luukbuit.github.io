@@ -46,9 +46,17 @@ export const zoekSleutel = (w) => onthoud("sleutel", w, () => {
   const delen = [...w].map((_, i) => w.slice(i)).filter((d, i) => i > 0 && (d.length >= 3 || w[i - 1] === "-") && bekend(d));
   if (r.length) return delen.find((d) => klankVan(w) === klankVan(d) && !onbeklemtoond(klankVan(d))) ?? w;
   const kan = delen.filter((d) => !onbeklemtoondDeel(w, d));
-  return kan.find((d) => samenstelling(w, d, [""])) ?? kan.find((d) => samenstelling(w, d))
-    ?? (/(lijk|ig|ing|nis)(e|en|er|s|ste)?$/.test(w) && !w.includes("-") ? null : kan.find((d) => !middenInKlinker(w, d))) ?? alsWoord(w);
+  const deel = kan.find((d) => samenstelling(w, d, [""])) ?? kan.find((d) => samenstelling(w, d))
+    ?? (/(lijk|ig|ing|nis)(e|en|er|s|ste)?$/.test(w) && !w.includes("-") ? null : kan.find((d) => !middenInKlinker(w, d)));
+  const naam = naamWoord(w);
+  return (naam && (!deel || klankVan(deel) !== klankVan(naam)) ? naam : deel) ?? alsWoord(w);
 });
+// Een eigennaam met een echte uitspraak (tabel naam: Groningen, Spanje, Lisa, Londen) rijmt als het
+// gewoonste woord met dezelfde klank: groningen als woningen, londen als vonden. De uitspraak gaat
+// voor een laatste deel met een andere klank (lunteren niet via teren, céline niet via line, achilles
+// niet via les); met dezelfde klank blijft het deel (amsterdam via dam).
+const naamWoord = (w) => rijen(`SELECT b.woord FROM naam n JOIN woord b ON b.klank = n.klank AND b.herkomst < 2 AND NOT b.engels
+  WHERE n.woord = ? AND ${WOORD} ORDER BY b.rang IS NULL, b.rang, b.woord LIMIT 1`, [w])[0]?.[0] ?? null;
 // Een onbekend woord van één lettergreep met een klinker die in het Nederlands maar één klank heeft
 // (ij, ei, ui, aa, uu, eu) rijmt als het gewoonste bekende woord van één lettergreep met dezelfde
 // spelling na de beginmedeklinkers: heijn als zijn, gaal als taal. Oude spelling in namen: eij en ey
@@ -126,10 +134,13 @@ const VOLGORDE = `ORDER BY b.herkomst = 2 AND (b.lemma IS NULL OR coalesce(b.ran
 // gebracht, meegebracht).
 const RIJM = (op) => `FROM woord a JOIN woord b ON b.klank = a.klank AND b.id <> a.id LEFT JOIN woord z ON z.woord = ?
   WHERE a.woord = ? AND b.woord <> ? AND ${WOORD}
-    AND coalesce(b.stam, b.id) ${op === "=" ? "IN" : "NOT IN"} (coalesce(a.stam, a.id), coalesce(z.stam, z.id, 0))`;
+    ${op === "*" ? "" : `AND coalesce(b.stam, b.id) ${op === "=" ? "IN" : "NOT IN"} (coalesce(a.stam, a.id), coalesce(z.stam, z.id, 0))`}`;
 const lijstMet = (op, w, max, zonder) => max > 0 ? onthoud("lijst" + op, [w, max, zonder].join("\u0000"), () => rijen(`SELECT coalesce(b.lettergrepen, 0), b.woord ${RIJM(op)}
     ${VOLGORDE} LIMIT ?`, [zonder, w, zonder, max])) : [];
 const aantalMet = (op, w, zonder) => onthoud("aantal" + op, w + "\u0000" + zonder, () => rijen(`SELECT count(*) ${RIJM(op)}`, [zonder, w, zonder])[0][0]);
+// Alles met dezelfde klank, zonder samenstellingen apart (op "*"): voor een woord dat als een ander
+// rijmt (heijn als zijn), want de samenstellingen van zijn zijn geen identiek rijm met heijn.
+const alleLijst = (w, max) => lijstMet("*", w, max, w), aantalAlle = (w) => aantalMet("*", w, w);
 export const rijmlijst = (w, max, zonder = w) => lijstMet("<>", w, max, zonder), samenLijst = (w, max, zonder = w) => lijstMet("=", w, max, zonder);
 export const aantalRijm = (w, zonder = w) => aantalMet("<>", w, zonder), aantalSamen = (w, zonder = w) => aantalMet("=", w, zonder);
 
@@ -384,6 +395,16 @@ export function rijmenBij(regel, aantal) {
       aangevuld: [], samen: { n: 0, lijst: [] } } : { naam: naamVan(deel), gevonden: false };
   }
   const klank = klankVan(sleutel);
+  // Rijmt het woord als een ander woord (heijn als zijn, groningen als woningen), dan horen alle
+  // woorden met die klank bij de rijmwoorden, dat woord vooraan, en is er niets om aan te vullen
+  // via een laatste deel: de delen van zijn zijn niet die van heijn.
+  if (sleutel !== deel.woord && !deel.woord.endsWith(sleutel)) {
+    const u = slappeKlanken(klank).filter((k) => k !== klank);
+    const n = aantalAlle(sleutel) + 1, slap = aantalSlap(klank, u);
+    return { naam: `${naamVan(deel)} (als ${sleutel})`, gevonden: true, klank, totaal: n + slap,
+      lijst: [[lettergrepenVan(sleutel), sleutel], ...alleLijst(sleutel, aantal - 1), ...slapLijst(klank, aantal - Math.min(n, aantal), u)],
+      aangevuld: [], samen: { n: 0, lijst: [] } };
+  }
   // Gaat het woord via een laatste deel (kregen -> regen), dan hoort dat deel er zelf ook bij: als
   // samenstelling bij identiek rijm (kerstfilmpje: filmpje), anders vooraan bij de rijmwoorden.
   const via = sleutel === deel.woord ? [] : [[lettergrepenVan(sleutel), sleutel]];
@@ -408,7 +429,7 @@ export function rijmenBij(regel, aantal) {
   const u = slappeKlanken(klank).filter((k) => !gehad.has(k));
   const slap = aantalSlap(klank, u), totaal = eigen + slap, ruimte = rest - Math.min(slap, rest);
   return {
-    naam: sleutel === deel.woord ? naamVan(deel) : `${naamVan(deel)} (${deel.woord.endsWith(sleutel) ? "via" : "als"} ${sleutel})`, gevonden: true, klank, totaal,
+    naam: sleutel === deel.woord ? naamVan(deel) : `${naamVan(deel)} (via ${sleutel})`, gevonden: true, klank, totaal,
     lijst: [...viaRijm.slice(0, aantal), ...rijmlijst(sleutel, aantal - viaRijm.length, deel.woord), ...slapLijst(klank, rest, u)],
     aangevuld,
     samen: { n: aantalSamen(sleutel, deel.woord) + viaSamen.length,
