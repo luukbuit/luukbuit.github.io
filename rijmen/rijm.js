@@ -143,9 +143,11 @@ const WOORD = `(length(b.woord) > 1 OR b.woord IN ('u', 'o')) AND b.tweeling IS 
 const VOORVOEGSEL = "'be', 'ge', 'ver', 'ont', 'er', 'her', 'te', 'on', 'mis', 'onge', 'onbe', 'onver'";
 const SAMEN = `(SELECT substr(b.woord, 1, length(b.woord) - length(s.woord)) FROM woord s
   WHERE s.id = b.stam AND substr(b.woord, -length(s.woord)) = s.woord) NOT IN (${VOORVOEGSEL})`;
+// Woorden zonder eigen frequentie op die van hun grondwoord (gedroomde via dromen), niet alfabetisch.
+const GRONDRANG = "(SELECT l.rang FROM woord l WHERE l.id = b.lemma)";
 const VOLGORDE = `ORDER BY b.herkomst = 2 AND (b.lemma IS NULL OR coalesce(b.rang, 999999) > 20000),
              b.engels AND coalesce(b.rang, 999999) > 20000, b.rang IS NULL,
-             b.rang * (CASE WHEN ${SAMEN} THEN 5 ELSE 1 END), b.woord`;
+             b.rang * (CASE WHEN ${SAMEN} THEN 5 ELSE 1 END), ${GRONDRANG} IS NULL, ${GRONDRANG}, b.woord`;
 
 // Samenstellingen met het woord zelf (jaarvergadering bij vergadering, veranderen bij anderen)
 // staan apart in samenLijst: die komen helemaal achteraan, na het aanvullen en het slappe rijm.
