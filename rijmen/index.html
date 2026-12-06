@@ -245,7 +245,7 @@ import {
 } from "./editor.js?v=17ed15d6";  // ?v=: npm run bouw zet hier (en bij rijm.js en sql-wasm) de sha1, zodat de browser geen oude uit de cache gebruikt
 import {
   zetDatabase, rijmdeel, rijmenBij, synoniemenBij, synMax, strofen, letterVanRegel, bijCursor, woordOpPlek, vervangRijmwoord,
-} from "./rijm.js?v=4308fe08";
+} from "./rijm.js?v=3d5eff39";
 
 const STAPPEN = [10, 20, 30, 50, 75, 100, 150, 200, 300, 500, 1000, 2000];
 const $ = (id) => document.getElementById(id);
@@ -342,7 +342,7 @@ function toonRijmen(doel, regel, gebruikt) {
   doel.append(kop(r.naam, r.klank, r.totaal, r.lijst.length));
   if (r.totaal) doel.append(groepen(r.lijst, gebruikt));
   else doel.append(el("p", "melding", "(geen eigen rijmwoorden)"));
-  for (const a of r.aangevuld) doel.append(kop(`aangevuld via ${a.deel}`, a.klank, a.n, a.lijst.length), groepen(a.lijst, gebruikt));
+  for (const a of r.aangevuld) doel.append(kop(a.kop ?? `aangevuld via ${a.deel}`, a.klank, a.n, a.lijst.length), groepen(a.lijst, gebruikt));
   // Identiek rijm (kerstfilmpje bij filmpje) los onderaan, zonder lettergrepen: geen echt rijm.
   if (r.samen.lijst.length) {
     const p = el("p", "kop");

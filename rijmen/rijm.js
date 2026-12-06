@@ -181,6 +181,19 @@ export const slapLijst = (k, max, u = slappeKlanken(k)) => u.length && max > 0 ?
     FROM (SELECT b.*, row_number() OVER (PARTITION BY coalesce(b.stam, b.id) ${VOLGORDE}) n ${SLAP(u.length)}) b
     WHERE n = 1 ${VOLGORDE} LIMIT ?`, [...u, max]) : [];
 export const aantalSlap = (k, u = slappeKlanken(k)) => u.length ? rijen(`SELECT count(DISTINCT coalesce(b.stam, b.id)) ${SLAP(u.length)}`, u)[0][0] : 0;
+// -e en -en rijmen bij het zingen: de n valt weg (Hanne op ontspannen, lange op vangen, ontspannen
+// op spanne). Een eigen groep na het aanvullen via een deel en vóór het slappe rijm, zonder vormen
+// van hetzelfde woord (lange niet op langen als vorm van lang; wel op het werkwoord langen).
+export const nKlank = (k) => /[^ə]ən$/.test(k) ? k.slice(0, -1) : /[^ə]ə$/.test(k) ? k + "n" : null;
+const NRIJM = `FROM woord b LEFT JOIN woord a ON a.woord = ?
+  WHERE b.klank = (SELECT id FROM klank WHERE klank = ?) AND ${WOORD} AND coalesce(b.stam, b.id) <> coalesce(a.stam, a.id, 0)`;
+const nLijst = (w, k, max) => max > 0 ? rijen(`SELECT coalesce(b.lettergrepen, 0), b.woord ${NRIJM} ${VOLGORDE} LIMIT ?`, [w, k, max]) : [];
+const aantalN = (w, k) => rijen(`SELECT count(*) ${NRIJM}`, [w, k])[0][0];
+const nGroep = (w, k, max) => {
+  const nk = nKlank(k), n = nk ? aantalN(w, nk) : 0;
+  return n ? { deel: null, kop: `ook op ${nk.endsWith("n") ? "-en" : "-e"} (de n zing je niet)`, klank: nk, n, lijst: nLijst(w, nk, max) } : null;
+};
+
 // Een woord dat niet in de database staat en geen bekend laatste deel heeft, maar wel eindigt op -ing
 // na een bekend woord of werkwoord (knuffel|ing, wiegel(en)|ing): de uitgang, waarop het slap rijmt.
 const ING = { ing: "ɪŋ", ings: "ɪŋs", ingen: "ɪŋən" };
@@ -419,11 +432,12 @@ export function rijmenBij(regel, aantal) {
   // woorden met die klank bij de rijmwoorden, dat woord vooraan, en is er niets om aan te vullen
   // via een laatste deel: de delen van zijn zijn niet die van heijn.
   if (sleutel !== deel.woord && !deel.woord.endsWith(sleutel)) {
-    const u = slappeKlanken(klank).filter((k) => k !== klank);
+    const u = slappeKlanken(klank).filter((k) => k !== klank && k !== nKlank(klank));
     const n = aantalAlle(sleutel) + 1, slap = aantalSlap(klank, u);
+    const g = nGroep(sleutel, klank, aantal - Math.min(n, aantal)), rest = aantal - Math.min(n, aantal) - Math.min(g?.n ?? 0, aantal - Math.min(n, aantal));
     return { naam: `${naamVan(deel)} (${gespeld(deel.woord) ?? `als ${sleutel}`})`, gevonden: true, klank, totaal: n + slap,
-      lijst: [[lettergrepenVan(sleutel), sleutel], ...alleLijst(sleutel, aantal - 1), ...slapLijst(klank, aantal - Math.min(n, aantal), u)],
-      aangevuld: [], samen: { n: 0, lijst: [] } };
+      lijst: [[lettergrepenVan(sleutel), sleutel], ...alleLijst(sleutel, aantal - 1), ...slapLijst(klank, rest, u)],
+      aangevuld: g ? [g] : [], samen: { n: 0, lijst: [] } };
   }
   // Gaat het woord via een laatste deel (kregen -> regen), dan hoort dat deel er zelf ook bij: als
   // samenstelling bij identiek rijm (kerstfilmpje: filmpje), anders vooraan bij de rijmwoorden.
@@ -444,6 +458,9 @@ export function rijmenBij(regel, aantal) {
     aangevuld.push({ deel: d, klank: dk, n, lijst: rijmlijst(d, rest) });
     rest -= Math.min(n, rest);
   }
+
+  const g = rest > 0 && nGroep(sleutel, klank, rest);
+  if (g) { aangevuld.push(g); gehad.add(g.klank); rest -= Math.min(g.n, rest); }
 
   // Geen slap rijm op een klank die al via een deel kwam (ondenkbaar via denkbaar: ar).
   const u = slappeKlanken(klank).filter((k) => !gehad.has(k));
