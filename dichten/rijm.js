@@ -325,6 +325,34 @@ export function rijmdeel(regel) {
   return { woord: r.w === "een" ? "één" : r.w, staart: staart.join(" "), van: r.van, tot: r.tot };
 }
 
+// Nadruk van een woord in de zin, voor het klemtoonpatroon per regel (plan in AGENTS.md, open punt
+// "Klemtoonpatroon per regel"; nog niet in de pagina). Bijna 4 op de 5 woorden in een liedje hebben één
+// lettergreep, en hun klemtoon hangt af van de zin, niet van het woord:
+// - zwak: een woordje met een sjwa of een afgekapte vorm (de, het, een, je, 't, m'n); vrijwel nooit
+//   beklemtoond. Een klemtoonteken maakt het sterk (dé, hét, één staan niet in de lijst).
+// - beide: de overige functiewoorden (voornaamwoorden, voorzetsels, voegwoorden, hulpwerkwoorden en
+//   bijwoordjes als nog, al, wel): meestal onbeklemtoond, met nadruk wel (ik zie JOU). Bij een woord van
+//   meer lettergrepen (deze, tegen, hebben, omdat) geldt het voor de lettergreep met de klemtoon.
+// - sterk: al het andere (zelfstandige en bijvoeglijke naamwoorden, gewone werkwoorden, tussenwerpsels).
+const ZWAK = new Set(("de het een je me we ze ie er te ter ten der des den ge 't 'k 'n 'm 's 'r ns es m'n z'n d'r " +
+  "t k n m").split(" "));
+const BEIDE = new Set((
+  // voornaamwoorden
+  "ik jij jou jouw hij zij wij mij hem haar hen hun u uw ons onze men zich mijn zijn gij uwe jullie " +
+  "dit dat die deze wat wie welk welke wiens zulk zulke elk elke geen al alle alles iets niets niks " +
+  // voorzetsels
+  "aan bij door in met naar om op tot uit van voor na per sinds langs naast qua mits tegen onder over " +
+  "achter zonder tussen boven binnen buiten via vanaf " +
+  // voegwoorden
+  "en of maar want dus als toen dan noch doch omdat terwijl hoewel zodat opdat tenzij " +
+  // hulpwerkwoorden (zijn staat al bij de voornaamwoorden)
+  "ben bent is was waren heb hebt heeft had hadden hebben kan kun kunt kon konden kunnen zal zul zult " +
+  "zou zouden zullen wil wilt wou wilde wilden willen mag mocht mochten mogen moet moest moesten " +
+  "moeten word wordt werd werden worden " +
+  // bijwoordjes
+  "nog ook wel niet toch nou nu zo weer hier daar waar hoe pas eens even toe mee").split(" "));
+export const nadruk = (w) => ZWAK.has(w) ? "zwak" : BEIDE.has(w) ? "beide" : "sterk";
+
 // Klemtoontekens (jóú, dát, níet) weg, maar alleen als het woord zo niet bestaat en zonder wel:
 // één, café en rosé blijven staan. Trema's en andere accenten blijven altijd (coördinatie, crème).
 function zonderKlemtoon(w) {
