@@ -100,7 +100,19 @@
     color: var(--tekst); background: var(--vlak); border: 1px solid var(--lijn); border-radius: 8px; outline: none;
   }
   .zoekveld input:focus { border-color: var(--accent); }
-  .zoekveld:not([hidden]) + #paneel > :first-child { padding-right: 0; }
+  .zoekveld:not([hidden]) + .filter { margin-right: 0; }
+  /* Filter op lettergrepen en klemtoon: een knop aan = alleen woorden die passen, nog eens = uit. */
+  .filter { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 0 112px 4px 0; min-height: 32px; }
+  .filter + #paneel > :first-child { padding-right: 0; }
+  .filter .soort { display: inline-flex; align-items: center; gap: 2px; }
+  .filter .label { color: var(--grijs); font-size: 0.85rem; margin-right: 4px; }
+  .filter button {
+    font: inherit; font-size: 0.85rem; min-width: 28px; height: 26px; padding: 0 5px; cursor: pointer;
+    color: var(--tekst); background: var(--vlak); border: 1px solid var(--lijn); border-radius: 6px;
+    font-variant-numeric: tabular-nums;
+  }
+  .filter button:hover { background: var(--hover); }
+  .filter button.aan { color: var(--vlak); background: var(--accent); border-color: var(--accent); }
   #zoekknop.aan { color: var(--accent); border-color: var(--accent); }
   /* (i) rechtsonder, met de bronvermelding erboven */
   .info { position: fixed; right: 14px; bottom: 14px; z-index: 20; font-size: 0.8rem; }
@@ -131,8 +143,16 @@
   .kop b { font-size: 1.1rem; }
   .kop .klank { color: var(--grijs); margin: 0 8px; }
   .kop .tal { color: var(--grijs); }
+  .kop .tal .gefilterd { color: var(--accent); }  /* 3/5: het filter staat aan */
   .groep { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 4px; margin: 4px 0; }  /* smalle nummerkolom: weinig inspringen */
   .groep .n { color: var(--grijs); min-width: 1ch; font-variant-numeric: tabular-nums; padding-top: 3px; white-space: nowrap; }
+  /* Klemtoonpatroon naast het aantal lettergrepen: ● hoofdklemtoon, ○ bijklemtoon (begin van de rijmklank). */
+  .groep .patroon { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.8rem; margin-left: 5px; letter-spacing: 0.05em; }
+  /* Met patroon: alle groepen van een lijst in één raster, zodat de nummerkolom precies zo breed
+     is als het langste patroon en de woorden recht onder elkaar beginnen. */
+  .groepen { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 10px; }
+  .groepen .groep { display: contents; }
+  .groepen .n, .groepen .woorden { margin: 4px 0; }
   .woorden { display: flex; flex-wrap: wrap; gap: 0 2px; }
   .woorden button {
     font: inherit; border: 0; background: none; color: var(--tekst); cursor: pointer;
@@ -171,6 +191,9 @@
     .balk { position: sticky; top: 0; right: auto; z-index: 5; background: var(--bg); margin: 0; padding: 6px 0; gap: 10px; }
     #paneel > :first-child { padding-right: 0; }
     .zoekveld { position: sticky; top: 42px; z-index: 4; background: var(--bg); margin: 0; padding: 0 0 4px; }
+    .filter { margin: 0 0 2px; gap: 2px 10px; }
+    .filter .label { font-size: 0.78rem; }
+    .filter button { height: 24px; min-width: 24px; font-size: 0.8rem; }
     .info { position: absolute; right: 10px; bottom: 10px; }  /* binnen de pagina, die de zichtbare viewport volgt */
     .rijm { padding-bottom: 44px; }
     .melding { font-size: 0.82rem; margin: 0; line-height: 1.35; }
@@ -220,6 +243,10 @@
       <input id="zoek" type="text" placeholder="Rijmwoorden zoeken bij…" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
       <button class="knop ikoon" id="zoek-sluit" title="Terug naar je tekst (Esc)" aria-label="Zoeken sluiten">×</button>
     </div>
+    <div class="filter" id="filter">
+      <span class="soort" data-soort="lettergrepen"><span class="label">lettergrepen</span><button data-n="1">1</button><button data-n="2">2</button><button data-n="3">3</button><button data-n="4">4</button><button data-n="5">5+</button></span>
+      <span class="soort" data-soort="klemtoon"><span class="label">klemtoon op</span><button data-n="1">1</button><button data-n="2">2</button><button data-n="3">3</button><button data-n="4">4+</button></span>
+    </div>
     <div id="paneel"><p class="melding">Database laden…</p></div>
   </aside>
 
@@ -245,7 +272,8 @@ import {
 } from "./editor.js?v=17ed15d6";  // ?v=: npm run bouw zet hier (en bij rijm.js en sql-wasm) de sha1, zodat de browser geen oude uit de cache gebruikt
 import {
   zetDatabase, rijmdeel, rijmenBij, synoniemenBij, synMax, strofen, letterVanRegel, bijCursor, woordOpPlek, vervangRijmwoord,
-} from "./rijm.js?v=d8c40ae4";
+  zetFilter, filter, filterAan,
+} from "./rijm.js?v=88cd8433";
 
 const STAPPEN = [10, 20, 30, 50, 75, 100, 150, 200, 300, 500, 1000, 2000];
 const $ = (id) => document.getElementById(id);
@@ -308,26 +336,54 @@ function el(tag, klasse, tekst) {
   return e;
 }
 
-// Kop boven een lijst rijmwoorden; is de lijst ingekort (− en +), dan "200 van 762 rijmwoorden".
-function kop(naam, klank, n, getoond = n) {
+// Het aantal in een kop: "762 rijmwoorden", ingekort (− en +) "200 van 762 rijmwoorden". Staat het
+// filter aan, dan ook hoeveel het er zonder filter zijn: "3/5 synoniemen" (alle: het aantal zonder filter).
+function tal(n, getoond, alle, een, meer) {
+  const t = el("span", "tal", getoond < n ? `${getoond} van ` : "");
+  if (alle === undefined) t.append(`${n}`);
+  else {
+    const f = el("span", "gefilterd", `${n}/${alle}`);
+    f.title = `${n} van de ${alle} passen bij het filter`;
+    t.append(f);
+  }
+  t.append(een ? ` ${(alle ?? n) === 1 ? een : meer}` : "");
+  return t;
+}
+
+// Kop boven een lijst rijmwoorden.
+function kop(naam, klank, n, getoond = n, alle = undefined) {
   const p = el("p", "kop");
-  p.append(el("b", "", naam), el("span", "klank mono", `[${klank}]`), el("span", "tal", `${getoond < n ? `${getoond} van ` : ""}${n} ${n === 1 ? "rijmwoord" : "rijmwoorden"}`));
+  p.append(el("b", "", naam), el("span", "klank mono", `[${klank}]`), tal(n, getoond, alle, "rijmwoord", "rijmwoorden"));
   return p;
 }
 
-// Rijmwoorden per aantal lettergrepen.
+// Het klemtoonpatroon van een woord: ● de hoofdklemtoon, ○ een bijklemtoon op het begin van de
+// rijmklank (KERSTfilmpje ●○·, olifant ●·○), · de rest; leeg als het onbekend is.
+const patroon = (lg, k, b) => lg && k ? Array.from({ length: lg }, (_, i) => i + 1 === k ? "●" : i + 1 === b ? "○" : "·").join("") : "";
+const ste = (n) => `${n}${n === 1 || n >= 20 ? "ste" : "de"}`;  // 1ste, 2de, 8ste
+
+// Rijmwoorden per aantal lettergrepen. Staat het filter aan, dan ook per klemtoonpatroon (3 ●·○),
+// op lettergrepen en dan op de plaats van de klemtoon, in één raster (.groepen), zodat de woorden
+// recht onder elkaar beginnen. Zonder filter geen patroon: het scherm zoals het was.
 function groepen(lijst, gebruikt) {
-  const per = new Map();
-  for (const [lg, w] of lijst) {
-    if (!per.has(lg)) per.set(lg, []);
-    per.get(lg).push(w);
+  const per = new Map(), metPatroon = filterAan();
+  for (const [lg, w, k0, b0] of lijst) {
+    const k = metPatroon ? k0 : null, b = metPatroon ? b0 : null;
+    const sleutel = [lg, k ?? 0, b ?? 0].join(",");
+    if (!per.has(sleutel)) per.set(sleutel, { lg, k, b, woorden: [] });
+    per.get(sleutel).woorden.push(w);
   }
-  const frag = document.createDocumentFragment();
-  for (const lg of [...per.keys()].sort((a, b) => a - b)) {
-    const g = el("div", "groep");
-    g.append(el("span", "n", lg || "?"));
+  const lijsten = [...per.values()].sort((x, y) => x.lg - y.lg || (x.k ?? 0) - (y.k ?? 0) || (x.b ?? 0) - (y.b ?? 0));
+  const frag = metPatroon ? el("div", "groepen") : document.createDocumentFragment();
+  for (const { lg, k, b, woorden } of lijsten) {
+    const g = el("div", "groep"), n = el("span", "n", lg || "?"), p = patroon(lg, k, b);
+    if (p) {
+      n.append(el("span", "patroon", p));
+      n.title = `${lg} ${lg === 1 ? "lettergreep" : "lettergrepen"}` + (lg > 1 ? `, klemtoon op de ${ste(k)}${b ? ` en de ${ste(b)}` : ""}` : "");
+    }
+    g.append(n);
     const ws = el("div", "woorden");
-    for (const w of per.get(lg)) ws.append(el("button", gebruikt.has(w) ? "gebruikt" : "", w));
+    for (const w of woorden) ws.append(el("button", gebruikt.has(w) ? "gebruikt" : "", w));
     g.append(ws);
     frag.append(g);
   }
@@ -339,15 +395,15 @@ function toonRijmen(doel, regel, gebruikt) {
   const r = rijmenBij(regel, aantal);
   if (!r) return;
   if (!r.gevonden) { doel.append(el("p", "kop", `${r.naam} — niet gevonden`)); return; }
-  doel.append(kop(r.naam, r.klank, r.totaal, r.lijst.length));
+  doel.append(kop(r.naam, r.klank, r.totaal, r.lijst.length, r.alle));
   if (r.totaal) doel.append(groepen(r.lijst, gebruikt));
-  else doel.append(el("p", "melding", "(geen eigen rijmwoorden)"));
-  for (const a of r.aangevuld) doel.append(kop(a.kop ?? `aangevuld via ${a.deel}`, a.klank, a.n, a.lijst.length), groepen(a.lijst, gebruikt));
+  else doel.append(el("p", "melding", r.alle ? "(geen eigen rijmwoorden met dit filter)" : "(geen eigen rijmwoorden)"));
+  for (const a of r.aangevuld) doel.append(kop(a.kop ?? `aangevuld via ${a.deel}`, a.klank, a.n, a.lijst.length, a.alle), groepen(a.lijst, gebruikt));
   // Identiek rijm (kerstfilmpje bij filmpje) los onderaan, zonder lettergrepen: geen echt rijm.
   if (r.samen.lijst.length) {
     const p = el("p", "kop");
     const n = r.samen.n, getoond = r.samen.lijst.length;
-    p.append(el("b", "", "zelfde woord"), el("span", "tal", ` ${getoond < n ? `${getoond} van ` : ""}${n}`));
+    p.append(el("b", "", "zelfde woord"), " ", tal(n, getoond, r.samen.alle));
     const ws = el("div", "woorden");
     for (const [, w] of r.samen.lijst) ws.append(el("button", gebruikt.has(w) ? "gebruikt" : "", w));
     doel.append(p, ws);
@@ -361,14 +417,15 @@ function toonSynoniemen(doel, regel, partnerRegel = null) {
   const s = synoniemenBij(regel, partnerRegel, synMax(aantal));
   if (!s) return;
   const kp = el("p", "kop");
-  const tal = el("span", "tal", `${s.lijst.length < s.aantal ? `${s.lijst.length} van ` : ""}${s.aantal} ${s.aantal === 1 ? "synoniem" : "synoniemen"}`);
-  kp.append(el("b", "", `synoniemen van ${s.woord}`), " ", ...(s.lemma ? [el("span", "klank", s.eigen ? `(en ${s.lemma})` : `(via ${s.lemma})`)] : []), tal);
+  kp.append(el("b", "", `synoniemen van ${s.woord}`), " ", ...(s.lemma ? [el("span", "klank", s.eigen ? `(en ${s.lemma})` : `(via ${s.lemma})`)] : []),
+    tal(s.aantal, s.lijst.length, s.alle, "synoniem", "synoniemen"));
   const ws = el("div", "woorden synoniemen");
   s.lijst.forEach(([k, w, rijmend], i) => {
     if (i && k !== s.lijst[i - 1][0]) ws.append(el("span", "scheid", "•"));
     ws.append(el("button", rijmend ? "rijmt" : "", w));
   });
   doel.append(kp, ws);
+  if (!s.lijst.length) doel.append(el("p", "melding", "(geen synoniemen met dit filter)"));
 }
 
 function tekenPaneel() {
@@ -636,6 +693,48 @@ $("schema").addEventListener("change", () => {
   view.focus();
 });
 function zetAantal(n) { aantal = n; bewaard.schrijf("aantal", n); tekenPaneel(); }
+
+// Filter op lettergrepen en klemtoon (zetFilter in rijm.js). Een knop aan zetten, nog eens = uit;
+// ook met ⌥1-⌥5 (lettergrepen), ⌥⇧1-⌥⇧4 (klemtoon) en ⌥0 (allebei uit), ook terwijl je typt. Blijft
+// bewaard tot je hem uitzet.
+function zetFilterknoppen() {
+  for (const b of $("filter").querySelectorAll("button")) {
+    const soort = b.parentElement.dataset.soort;
+    b.classList.toggle("aan", filter[soort] === Number(b.dataset.n));
+  }
+}
+function wijzigFilter(soort, n) {
+  const nieuw = { ...filter };
+  if (soort) nieuw[soort] = nieuw[soort] === n ? null : n;
+  else nieuw.lettergrepen = nieuw.klemtoon = null;
+  zetFilter(nieuw);
+  bewaard.schrijf("filter", JSON.stringify(filter));
+  zetFilterknoppen();
+  planPaneel();
+}
+try { zetFilter(JSON.parse(bewaard.lees("filter", "{}"))); } catch { zetFilter({}); }
+zetFilterknoppen();
+const alt = isMac ? "⌥" : "Alt+";
+for (const b of $("filter").querySelectorAll("button")) {
+  const soort = b.parentElement.dataset.soort, n = Number(b.dataset.n);
+  b.title = soort === "lettergrepen"
+    ? `Alleen woorden met ${n === 5 ? "5 of meer lettergrepen" : n === 1 ? "1 lettergreep" : `${n} lettergrepen`} (${alt}${n})`
+    : `Alleen woorden met de klemtoon op de ${n === 4 ? "4de lettergreep of later" : `${n}${n === 1 ? "ste" : "de"} lettergreep`}; ` +
+      `alleen de hoofdklemtoon telt (KERSTfilmpje: 1) (${alt}${isMac ? "⇧" : "Shift+"}${n})`;
+  b.addEventListener("mousedown", (e) => e.preventDefault());  // focus bij de editor houden
+  b.addEventListener("click", () => wijzigFilter(soort, n));
+}
+$("filter").title = `${alt}0 zet het filter uit`;
+window.addEventListener("keydown", (e) => {
+  const m = e.code.match(/^Digit(\d)$/);
+  if (!m || !e.altKey || e.metaKey || e.ctrlKey) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const n = Number(m[1]);
+  if (!n) wijzigFilter(null);
+  else if (e.shiftKey) wijzigFilter("klemtoon", Math.min(n, 4));
+  else wijzigFilter("lettergrepen", Math.min(n, 5));
+}, true);
 $("meer").addEventListener("click", () => zetAantal(STAPPEN.find((s) => s > aantal) ?? aantal));
 $("minder").addEventListener("click", () => zetAantal([...STAPPEN].reverse().find((s) => s < aantal) ?? aantal));
 for (const t of ["mousedown", "pointerdown"]) {  // focus (en op een telefoon het toetsenbord) bij de editor houden

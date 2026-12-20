@@ -25,7 +25,7 @@ function rijen(sql, params = []) {
 
 const cache = new Map();
 function onthoud(soort, sleutel, f) {
-  const k = soort + "\u0000" + sleutel;
+  const k = soort + "\u0000" + filterSql + "\u0000" + sleutel;  // met en zonder filter apart (zonderFilter)
   if (!cache.has(k)) cache.set(k, f());
   return cache.get(k);
 }
@@ -115,7 +115,10 @@ const samenstelling = (w, d, tussen = ["", "s", "e", "en", "er"]) => {
   return VOORVOEGSELS.has(b) || b.length >= 3 && tussen.some((t) => b.length - t.length >= 3 && b.endsWith(t) && bekend(b.slice(0, b.length - t.length)));
 };
 export const bekend = (w) => onthoud("bekend", w, () => rijen("SELECT 1 FROM woord WHERE woord = ? AND herkomst < 2", [w]).length > 0);
-const lettergrepenVan = (w) => rijen("SELECT coalesce(lettergrepen, 0) FROM woord WHERE woord = ?", [w])[0]?.[0] ?? 0;
+// Een woord als rij voor een lijst ([lettergrepen, woord, klemtoon, bijklemtoon]), of null als het
+// niet door het filter komt.
+const rijVan = (w) => rijen(`SELECT coalesce(b.lettergrepen, 0), b.woord, b.klemtoon, b.bijklemtoon FROM woord b
+  WHERE b.woord = ? ${filterSql}`, [w])[0] ?? null;
 // Is w een samenstelling met zijn sleutel (identiek rijm)? Wat maak_database.py daarover vond (de
 // stam): kerstfilmpje en filmpje wel, kregen en regen niet. Voor een woord dat niet in de database
 // staat dezelfde regel als daar (samenstelling): knuffeltijd en tijd wel, parijs en rijs niet.
@@ -133,6 +136,31 @@ export const klankVan = (w) => onthoud("klank", w, () => rijen("SELECT k.klank F
 // maak_database.py.
 const WOORD = `(length(b.woord) > 1 OR b.woord IN ('u', 'o')) AND b.tweeling IS NULL
   AND (b.woord GLOB '*[aeiouyàáâäèéêëìíîïòóôöùúûü]*' OR coalesce(b.rang, 999999) <= 10000)`;
+
+// Filter op aantal lettergrepen en op de lettergreep met de klemtoon, los of samen, voor alles
+// wat het paneel toont (rijmwoorden, aanvullen, -e/-en, slap rijm, zelfde woord, synoniemen). Het
+// werkt in de query's, dus vóór het maximum: je krijgt de 100 beste woorden die passen. Alleen de
+// hoofdklemtoon telt (KERSTfilmpje bij 1, niet bij 2): het rijm begint altijd op een (bij)klemtoon
+// die bij alle rijmwoorden even ver van het eind ligt, dus met de bijklemtoon erbij filterde
+// "klemtoon op 3" bij rijmwoorden van 3 lettergrepen niets weg (weggepest: huisarrest, manifest).
+// lettergrepen 5 = 5 of meer, klemtoon 4 = 4 of later.
+export let filter = { lettergrepen: null, klemtoon: null };
+let filterSql = "";
+const filterVan = (kol, { lettergrepen: l, klemtoon: k }) => [
+  l && (l >= 5 ? `${kol("lettergrepen")} >= 5` : `${kol("lettergrepen")} = ${l}`),
+  k && (k >= 4 ? `${kol("klemtoon")} >= 4` : `${kol("klemtoon")} = ${k}`),
+].filter(Boolean).map((c) => " AND " + c).join("");
+export function zetFilter(f = {}) {
+  const getal = (x, max) => Number.isInteger(x) && x >= 1 ? Math.min(x, max) : null;
+  filter = { lettergrepen: getal(f.lettergrepen, 5), klemtoon: getal(f.klemtoon, 4) };
+  filterSql = filterVan((c) => "b." + c, filter);
+  cache.clear();
+}
+export const filterAan = () => Boolean(filter.lettergrepen || filter.klemtoon);
+// Hetzelfde aantal zonder filter, zodat de pagina "3/5" kan tonen (3 passen, 5 zonder filter);
+// undefined als het filter uit staat.
+const zonderFilter = (f) => { const oud = filterSql; filterSql = ""; try { return f(); } finally { filterSql = oud; } };
+const alles = (f) => filterSql ? zonderFilter(f) : undefined;
 // Op frequentie, maar achteraan: een geschatte klank (herkomst 2; een vervoegde vorm als zong of
 // bleven niet, die klopt vrijwel altijd) en een Engels leenwoord, tenzij gewoon (rang <= 20000).
 // Een samenstelling telt alsof ze 5 keer zo zeldzaam is (SAMEN): ziekenhuis, zonsondergang,
@@ -155,9 +183,9 @@ const VOLGORDE = `ORDER BY b.herkomst = 2 AND (b.lemma IS NULL OR coalesce(b.ran
 // zelf ook op dat deel; zijn eigen samenstellingen zijn dan ook identiek rijm (bracht via acht:
 // gebracht, meegebracht).
 const RIJM = (op) => `FROM woord a JOIN woord b ON b.klank = a.klank AND b.id <> a.id LEFT JOIN woord z ON z.woord = ?
-  WHERE a.woord = ? AND b.woord <> ? AND ${WOORD}
+  WHERE a.woord = ? AND b.woord <> ? AND ${WOORD} ${filterSql}
     ${op === "*" ? "" : `AND coalesce(b.stam, b.id) ${op === "=" ? "IN" : "NOT IN"} (coalesce(a.stam, a.id), coalesce(z.stam, z.id, 0))`}`;
-const lijstMet = (op, w, max, zonder) => max > 0 ? onthoud("lijst" + op, [w, max, zonder].join("\u0000"), () => rijen(`SELECT coalesce(b.lettergrepen, 0), b.woord ${RIJM(op)}
+const lijstMet = (op, w, max, zonder) => max > 0 ? onthoud("lijst" + op, [w, max, zonder].join("\u0000"), () => rijen(`SELECT coalesce(b.lettergrepen, 0), b.woord, b.klemtoon, b.bijklemtoon ${RIJM(op)}
     ${VOLGORDE} LIMIT ?`, [zonder, w, zonder, max])) : [];
 const aantalMet = (op, w, zonder) => onthoud("aantal" + op, w + "\u0000" + zonder, () => rijen(`SELECT count(*) ${RIJM(op)}`, [zonder, w, zonder])[0][0]);
 // Alles met dezelfde klank, zonder samenstellingen apart (op "*"): voor een woord dat als een ander
@@ -176,10 +204,10 @@ const VOL = /^([bp]ar|hɛit|sxɑp|[sz]am|warts|mals)$/;
 const slappeKlanken = (k, vol = true) => [...k].map((_, i) => k.slice(i)).filter((u, i) => i > 0 && (onbeklemtoond(u) || vol && VOL.test(u)))
   .map((u) => u.replace(/^(n|[bp]|h|sx|[sz]|w|m)(?=[aɛɪɑ])/, ""));
 // Via de index op woord(klank): met een join op klank liep SQLite heel woord door (300 ms per regel).
-const SLAP = (n) => `FROM woord b WHERE b.klank IN (SELECT id FROM klank WHERE klank IN (${Array(n).fill("?").join(",")})) AND ${WOORD}`;
+const SLAP = (n) => `FROM woord b WHERE b.klank IN (SELECT id FROM klank WHERE klank IN (${Array(n).fill("?").join(",")})) AND ${WOORD} ${filterSql}`;
 // Per stam één woord, het gewoonste: anders vullen vormen van hetzelfde woord (ging, uitging,
 // omging, doodging) het slappe rijm en blijft er geen plaats over voor "zelfde woord".
-export const slapLijst = (k, max, u = slappeKlanken(k)) => u.length && max > 0 ? rijen(`SELECT coalesce(b.lettergrepen, 0), b.woord
+export const slapLijst = (k, max, u = slappeKlanken(k)) => u.length && max > 0 ? rijen(`SELECT coalesce(b.lettergrepen, 0), b.woord, b.klemtoon, b.bijklemtoon
     FROM (SELECT b.*, row_number() OVER (PARTITION BY coalesce(b.stam, b.id) ${VOLGORDE}) n ${SLAP(u.length)}) b
     WHERE n = 1 ${VOLGORDE} LIMIT ?`, [...u, max]) : [];
 export const aantalSlap = (k, u = slappeKlanken(k)) => u.length ? rijen(`SELECT count(DISTINCT coalesce(b.stam, b.id)) ${SLAP(u.length)}`, u)[0][0] : 0;
@@ -187,13 +215,14 @@ export const aantalSlap = (k, u = slappeKlanken(k)) => u.length ? rijen(`SELECT 
 // op spanne). Een eigen groep na het aanvullen via een deel en vóór het slappe rijm, zonder vormen
 // van hetzelfde woord (lange niet op langen als vorm van lang; wel op het werkwoord langen).
 export const nKlank = (k) => /[^ə]ən$/.test(k) ? k.slice(0, -1) : /[^ə]ə$/.test(k) ? k + "n" : null;
-const NRIJM = `FROM woord b LEFT JOIN woord a ON a.woord = ?
-  WHERE b.klank = (SELECT id FROM klank WHERE klank = ?) AND ${WOORD} AND coalesce(b.stam, b.id) <> coalesce(a.stam, a.id, 0)`;
-const nLijst = (w, k, max) => max > 0 ? rijen(`SELECT coalesce(b.lettergrepen, 0), b.woord ${NRIJM} ${VOLGORDE} LIMIT ?`, [w, k, max]) : [];
-const aantalN = (w, k) => rijen(`SELECT count(*) ${NRIJM}`, [w, k])[0][0];
+const NRIJM = () => `FROM woord b LEFT JOIN woord a ON a.woord = ?
+  WHERE b.klank = (SELECT id FROM klank WHERE klank = ?) AND ${WOORD} ${filterSql} AND coalesce(b.stam, b.id) <> coalesce(a.stam, a.id, 0)`;
+const nLijst = (w, k, max) => max > 0 ? rijen(`SELECT coalesce(b.lettergrepen, 0), b.woord, b.klemtoon, b.bijklemtoon ${NRIJM()} ${VOLGORDE} LIMIT ?`, [w, k, max]) : [];
+const aantalN = (w, k) => rijen(`SELECT count(*) ${NRIJM()}`, [w, k])[0][0];
 const nGroep = (w, k, max) => {
   const nk = nKlank(k), n = nk ? aantalN(w, nk) : 0;
-  return n ? { deel: null, kop: `ook op ${nk.endsWith("n") ? "-en" : "-e"} (de n zing je niet)`, klank: nk, n, lijst: nLijst(w, nk, max) } : null;
+  return n ? { deel: null, kop: `ook op ${nk.endsWith("n") ? "-en" : "-e"} (de n zing je niet)`, klank: nk, n, alle: alles(() => aantalN(w, nk)),
+    lijst: nLijst(w, nk, max) } : null;
 };
 
 // Een woord dat niet in de database staat en geen bekend laatste deel heeft, maar wel eindigt op -ing
@@ -219,7 +248,7 @@ export const SYN_AANTAL = synMax(200);
 // van het woord niet: verdriet is ook een vorm van verdrieten, maar lijden blijft lijden. rijmt
 // gaat over de getoonde vorm. s is MATERIALIZED: gk en t gebruiken hem allebei, en anders rekent
 // SQLite hem twee keer uit, één keer met een scan van heel betekenis (400 ms per woord in plaats van 2).
-const SYN = (n) => `WITH a AS (SELECT id FROM woord WHERE woord = :w UNION SELECT lemma FROM woord WHERE woord = :w AND lemma IS NOT NULL),
+const SYN = (n, metFilter = true) => `WITH a AS (SELECT id FROM woord WHERE woord = :w UNION SELECT lemma FROM woord WHERE woord = :w AND lemma IS NOT NULL),
   ws AS (SELECT min(v.soort) soort FROM woord w JOIN vorm v ON v.lemma = w.lemma AND v.woord = w.id WHERE w.woord = :w),
   s AS MATERIALIZED (SELECT g.groep, coalesce(f.woord, b.woord) woord,
            -- kern 2: met de hand toegevoegd (correcties.txt), altijd binnen het maximum en vooraan.
@@ -232,6 +261,7 @@ const SYN = (n) => `WITH a AS (SELECT id FROM woord WHERE woord = :w UNION SELEC
     LEFT JOIN woord f ON f.id = v.woord
     JOIN klank k ON k.id = coalesce(f.klank, b.klank)
     WHERE b.id NOT IN a AND coalesce(f.woord, b.woord) <> :w
+      ${metFilter ? filterVan((c) => `(CASE WHEN f.id IS NULL THEN b.${c} ELSE f.${c} END)`, filter) : ""}
       -- Geen vorm van hetzelfde werkwoord (soort 0-5 in VORMSOORTEN): dacht niet → gedacht, is niet →
       -- zijn, zijn niet → is. Een meervoud of verkleinwoord mag wel (zaak: zaken, stel: stelletje), ook
       -- als het daarnaast een werkwoordsvorm is (tranen: traan, waren: waar).
@@ -253,7 +283,7 @@ const SYN = (n) => `WITH a AS (SELECT id FROM woord WHERE woord = :w UNION SELEC
 export const synoniemen = (w, klanken, max = SYN_AANTAL) => rijen(`${SYN(klanken.length)}
   SELECT k, woord, rijmt FROM (SELECT * FROM t ORDER BY rijmt DESC, r, woord LIMIT :max) ORDER BY k, achter, r, woord`,
   { ":w": w, ":max": max, ...Object.fromEntries(klanken.map((k, i) => [":k" + i, k])) });
-export const aantalSyn = (w) => onthoud("synaantal", w, () => rijen(`${SYN(0)} SELECT count(*) FROM t`, { ":w": w })[0][0]);
+export const aantalSyn = (w, metFilter = true) => onthoud("synaantal" + metFilter, w, () => rijen(`${SYN(0, metFilter)} SELECT count(*) FROM t`, { ":w": w })[0][0]);
 export const heeftEigenSyn = (w) => onthoud("syneigen", w, () => rijen("SELECT 1 FROM woord w JOIN betekenis b ON b.woord = w.id WHERE w.woord = ? LIMIT 1", [w]).length > 0);
 export const lemmaVan = (w) => onthoud("lemma", w, () => rijen("SELECT l.woord FROM woord w JOIN woord l ON l.id = w.lemma WHERE w.woord = ?", [w])[0]?.[0]);
 
@@ -418,15 +448,18 @@ export const deelKlanken = (w) => onthoud("delen", w, () => {
 // apart in samen en krijgen wat er daarna van het maximum over is. Een onbekend woord op -ing
 // (knuffeling) krijgt alleen slap rijm (ingUitgang).
 // Uitkomst: null (geen woord), { naam, gevonden: false }, of { naam, gevonden: true, klank,
-// totaal, lijst, aangevuld: [{ deel, klank, n, lijst }], samen: { n, lijst } }; totaal telt de
-// rijmwoorden en het slappe rijm, niet samen; een lijst bevat [lettergrepen, woord].
+// totaal, alle, lijst, aangevuld: [{ deel, klank, n, alle, lijst }], samen: { n, alle, lijst } }; totaal telt de
+// rijmwoorden en het slappe rijm, niet samen; alle is hetzelfde aantal zonder filter (undefined
+// als het filter uit staat); een lijst bevat [lettergrepen, woord, klemtoon,
+// bijklemtoon] (bijklemtoon: begin van de rijmklank als dat niet de hoofdklemtoon is, anders null).
 export function rijmenBij(regel, aantal) {
   const deel = rijmdeel(regel);
   if (!deel) return null;
   const sleutel = zoekSleutel(deel.woord);
   if (!sleutel) {
     const u = ingUitgang(deel.woord);
-    return u ? { naam: `${naamVan(deel)} (via -ing)`, gevonden: true, klank: u, totaal: aantalSlap(u, [u]), lijst: slapLijst(u, aantal, [u]),
+    return u ? { naam: `${naamVan(deel)} (via -ing)`, gevonden: true, klank: u, totaal: aantalSlap(u, [u]), alle: alles(() => aantalSlap(u, [u])),
+      lijst: slapLijst(u, aantal, [u]),
       aangevuld: [], samen: { n: 0, lijst: [] } } : { naam: naamVan(deel), gevonden: false };
   }
   const klank = klankVan(sleutel);
@@ -435,15 +468,16 @@ export function rijmenBij(regel, aantal) {
   // via een laatste deel: de delen van zijn zijn niet die van heijn.
   if (sleutel !== deel.woord && !deel.woord.endsWith(sleutel)) {
     const u = slappeKlanken(klank).filter((k) => k !== klank && k !== nKlank(klank));
-    const n = aantalAlle(sleutel) + 1, slap = aantalSlap(klank, u);
+    const zelf = rijVan(sleutel), n = aantalAlle(sleutel) + (zelf ? 1 : 0), slap = aantalSlap(klank, u);
     const g = nGroep(sleutel, klank, aantal - Math.min(n, aantal)), rest = aantal - Math.min(n, aantal) - Math.min(g?.n ?? 0, aantal - Math.min(n, aantal));
     return { naam: `${naamVan(deel)} (${gespeld(deel.woord) ?? `als ${sleutel}`})`, gevonden: true, klank, totaal: n + slap,
-      lijst: [[lettergrepenVan(sleutel), sleutel], ...alleLijst(sleutel, aantal - 1), ...slapLijst(klank, rest, u)],
+      alle: alles(() => aantalAlle(sleutel) + 1 + aantalSlap(klank, u)),
+      lijst: [...(zelf ? [zelf] : []), ...alleLijst(sleutel, aantal - (zelf ? 1 : 0)), ...slapLijst(klank, rest, u)],
       aangevuld: g ? [g] : [], samen: { n: 0, lijst: [] } };
   }
   // Gaat het woord via een laatste deel (kregen -> regen), dan hoort dat deel er zelf ook bij: als
   // samenstelling bij identiek rijm (kerstfilmpje: filmpje), anders vooraan bij de rijmwoorden.
-  const via = sleutel === deel.woord ? [] : [[lettergrepenVan(sleutel), sleutel]];
+  const zelf = sleutel === deel.woord ? null : rijVan(sleutel), via = zelf ? [zelf] : [];
   const viaSamen = via.length && zelfdeStam(deel.woord, sleutel) ? via : [], viaRijm = viaSamen.length ? [] : via;
   const eigen = aantalRijm(sleutel, deel.woord) + viaRijm.length;
 
@@ -457,7 +491,7 @@ export function rijmenBij(regel, aantal) {
     const n = aantalRijm(d);
     if (!n) continue;
     gehad.add(dk);
-    aangevuld.push({ deel: d, klank: dk, n, lijst: rijmlijst(d, rest) });
+    aangevuld.push({ deel: d, klank: dk, n, alle: alles(() => aantalRijm(d)), lijst: rijmlijst(d, rest) });
     rest -= Math.min(n, rest);
   }
 
@@ -469,9 +503,11 @@ export function rijmenBij(regel, aantal) {
   const slap = aantalSlap(klank, u), totaal = eigen + slap, ruimte = rest - Math.min(slap, rest);
   return {
     naam: sleutel === deel.woord ? naamVan(deel) : `${naamVan(deel)} (via ${sleutel})`, gevonden: true, klank, totaal,
+    alle: alles(() => aantalRijm(sleutel, deel.woord) + (sleutel !== deel.woord && !zelfdeStam(deel.woord, sleutel) ? 1 : 0) + aantalSlap(klank, u)),
     lijst: [...viaRijm.slice(0, aantal), ...rijmlijst(sleutel, aantal - viaRijm.length, deel.woord), ...slapLijst(klank, rest, u)],
     aangevuld,
     samen: { n: aantalSamen(sleutel, deel.woord) + viaSamen.length,
+      alle: alles(() => aantalSamen(sleutel, deel.woord) + (sleutel !== deel.woord && zelfdeStam(deel.woord, sleutel) ? 1 : 0)),
       lijst: [...viaSamen.slice(0, ruimte), ...samenLijst(sleutel, ruimte - viaSamen.length, deel.woord)] },
   };
 }
@@ -483,10 +519,12 @@ export function rijmenBij(regel, aantal) {
 // synoniemen (dunne: diarree), naast die van het grondwoord (dun).
 export function synoniemenBij(regel, partnerRegel = null, max = SYN_AANTAL) {
   const deel = rijmdeel(regel);
-  if (!deel || !aantalSyn(deel.woord)) return null;
+  // Met een filter dat alle synoniemen weghaalt: aantal 0 (de pagina zegt dan dat het aan het filter ligt).
+  if (!deel || !aantalSyn(deel.woord, false)) return null;
   const p = partnerRegel && rijmdeel(partnerRegel), ps = p && zoekSleutel(p.woord);
   const lijst = synoniemen(deel.woord, ps ? [...new Set(deelKlanken(ps).map(([k]) => k))] : [], max);
-  return { woord: deel.woord, lemma: lemmaVan(deel.woord), eigen: heeftEigenSyn(deel.woord), aantal: aantalSyn(deel.woord), lijst };
+  return { woord: deel.woord, lemma: lemmaVan(deel.woord), eigen: heeftEigenSyn(deel.woord), aantal: aantalSyn(deel.woord),
+    alle: filterAan() ? aantalSyn(deel.woord, false) : undefined, lijst };
 }
 
 // ---------------------------------------------------------------- rijmschema (de schrijfpagina)
