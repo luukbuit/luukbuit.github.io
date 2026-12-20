@@ -701,11 +701,13 @@ export const woordPatroon = (w) => onthoud("patroon", w, () => {
   if (r) return { grepen: grepenVan(r[0], r[1] ?? 1, r[2]), bron: "woord" };
   const nk = naamKlank(w), n = Math.max(1, spellingGrepen(w));
   if (nk) return { grepen: grepenVan(n, Math.max(1, n - klankGrepen(nk) + 1)), bron: "naam" };
-  // Een samenstelling: het langste laatste deel (minstens 3 letters) met een bekend eerste deel,
-  // eventueel met tussen-s, -e- of -en- (levens|lust, kinder|lied).
-  for (let i = 2; i <= w.length - 3; i++) {
+  // Een samenstelling: het langste laatste deel (minstens 4 letters, zoals bij het rijm: naarden niet
+  // via den) met een bekend eerste deel,
+  // eventueel met tussen-s, -e- of -en- (levens|lust, kinder|lied); niet midden in een klinker
+  // (naarden niet als na|arden).
+  for (let i = 2; i <= w.length - 4; i++) {
     const kop = w.slice(0, i), staart = vanDatabase(w.slice(i));
-    if (!staart) continue;
+    if (!staart || spellingGrepen(kop) + spellingGrepen(w.slice(i)) !== n) continue;
     const eerst = [kop, kop.replace(/(s|e|en|er)$/, "")].map(vanDatabase).find(Boolean);
     if (!eerst) continue;
     const nk1 = spellingGrepen(kop), a = grepenVan(eerst[0], eerst[1] ?? 1, eerst[2]);
