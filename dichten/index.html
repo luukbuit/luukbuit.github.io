@@ -86,19 +86,6 @@
     line-height: calc(1.1rem * 1.75); min-width: 1.2em; padding-right: 6px; text-align: right;
   }
   #editor .rijmgoot .nu { color: var(--accent); font-weight: 700; }
-  /* Klemtoonpatroon achter elke regel (metrum): ● klemtoon, ○ kan allebei, · geen; een afwijking van
-     het metrum in de accentkleur. Grijs en klein, zodat het niet tussen je tekst gaat staan. */
-  #editor .patroonregel {
-    margin-left: 1.4em; color: var(--zacht); font-family: ui-monospace, "SF Mono", Menlo, monospace;
-    font-size: 0.72rem; letter-spacing: 0.06em; white-space: nowrap; user-select: none; cursor: default;
-  }
-  #editor .patroonregel .w + .w { margin-left: 0.5em; }
-  #editor .patroonregel .afw { color: var(--accent); font-weight: 700; }
-  #editor .patroonregel .tal { margin-left: 0.9em; letter-spacing: 0; }
-  #eigen { font: inherit; font-size: 0.85rem; width: 9em; height: 30px; padding: 2px 6px; color: var(--tekst); background: var(--vlak); border: 1px solid var(--lijn); border-radius: 6px; }
-  #eigen[hidden] { display: none; }
-  .filter .soort[hidden] { display: none; }
-  .filter #maat { padding: 0 8px; }
 
   /* ---- rechts: de rijmwoorden */
   .rijm { padding: 20px 16px 48px; position: sticky; top: 0; max-height: 100vh; overflow-y: auto; min-width: 0; }
@@ -191,9 +178,6 @@
     .knop, select { height: 30px; font-size: 0.82rem; padding: 2px 6px; }
     .knop.ikoon { width: 30px; }
     .rechts { margin-left: auto; padding-left: 0; border-left: 0; gap: 4px; }
-    .balk { flex-wrap: wrap; }
-    #schema, #metrum { max-width: 6.5em; }
-    #eigen { width: 6em; height: 30px; }
     #editor { flex: 1; min-height: 0; }
     #editor .cm-editor { height: 100%; font-size: 1.05rem; }
     #editor .cm-scroller { overflow: auto; }
@@ -237,18 +221,6 @@
             <option>AAAA</option><option value="sonnet" title="ABBA ABBA CDC DCD">sonnet (klassiek)</option><option value="sonnet-vrij" title="ABBA CDDC EFE FEF">sonnet (vrij)</option><option value="shakespeare" title="ABAB CDCD EFEF GG">sonnet (Shakespeare)</option><option value="">vrij</option>
           </select>
         </span>
-        <span class="samen">
-          <label class="klein" for="metrum">metrum</label>
-          <select id="metrum" title="Klemtoonpatroon achter elke regel (● klemtoon, ○ kan allebei, · geen) en hoe de regels op een metrum passen">
-            <option value="">uit</option><option value="patroon" title="Alleen het patroon, zonder metrum">patroon</option>
-            <option value="jambe">jambe ·●</option><option value="trochee">trochee ●·</option><option value="dactylus">dactylus ●··</option>
-            <option value="anapest">anapest ··●</option><option value="amfibrachys">amfibrachys ·●·</option>
-            <option value="hexameter" title="Dactylische hexameter: vijf keer ●·· of ●●, dan ●● of ●·">hexameter</option>
-            <option value="couplet" title="Elke regel zoals dezelfde regel van het eerste blok met evenveel regels">zoals couplet 1</option>
-            <option value="eigen" title="Typ een eigen patroon: ● of x beklemtoond, · of u onbeklemtoond, × of ? vrij">eigen…</option>
-          </select>
-          <input id="eigen" type="text" placeholder="·●·●·●·●" title="Eigen patroon: ● of x beklemtoond, · of u onbeklemtoond, × of ? vrij" autocomplete="off" spellcheck="false" hidden>
-        </span>
         <button class="knop ikoon" id="kopieer" title="Hele tekst kopiëren" aria-label="Hele tekst kopiëren"><svg class="kopie" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8.5" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H4A1.5 1.5 0 0 0 2.5 3.5v6A1.5 1.5 0 0 0 4 11h1.5"/></svg><svg class="vink" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></button>
         <button class="knop ikoon" id="zoekknop" title="Zelf een woord zoeken" aria-label="Zelf een woord zoeken"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></button>
       </div>
@@ -274,7 +246,6 @@
     <div class="filter" id="filter">
       <span class="soort" data-soort="lettergrepen"><span class="label">lettergrepen</span><button data-n="1">1</button><button data-n="2">2</button><button data-n="3">3</button><button data-n="4">4</button><button data-n="5">5+</button></span>
       <span class="soort" data-soort="klemtoon"><span class="label">klemtoon op</span><button data-n="1">1</button><button data-n="2">2</button><button data-n="3">3</button><button data-n="4">4+</button></span>
-      <span class="soort" data-soort="maat" hidden><button id="maat" title="Het filter volgt het metrum: zoveel lettergrepen en de klemtoon waar de regel ze nog nodig heeft om even lang te worden als zijn partner (⌥M)">volgens metrum</button></span>
     </div>
     <div id="paneel"><p class="melding">Database laden…</p></div>
   </aside>
@@ -296,13 +267,13 @@
 <script src="sql-wasm.js?v=15034f63"></script>
 <script type="module">
 import {
-  EditorView, EditorState, StateEffect, keymap, gutter, GutterMarker, highlightActiveLine, drawSelection, Decoration, WidgetType, ViewPlugin,
+  EditorView, EditorState, StateEffect, keymap, gutter, GutterMarker, highlightActiveLine, drawSelection,
   history, historyKeymap, defaultKeymap, undo, redo, undoDepth, redoDepth,
-} from "./editor.js?v=1e7d4bb6";  // ?v=: npm run bouw zet hier (en bij rijm.js en sql-wasm) de sha1, zodat de browser geen oude uit de cache gebruikt
+} from "./editor.js?v=17ed15d6";  // ?v=: npm run bouw zet hier (en bij rijm.js en sql-wasm) de sha1, zodat de browser geen oude uit de cache gebruikt
 import {
   zetDatabase, rijmdeel, rijmenBij, synoniemenBij, synMax, strofen, letterVanRegel, bijCursor, woordOpPlek, vervangRijmwoord,
-  zetFilter, filter, filterAan, woordenVan, regelGrepen, pasOp, metrumVoor, maatVoorRijmwoord, voorbeeldRegel, METRA, TEKEN,
-} from "./rijm.js?v=2724b8e1";
+  zetFilter, filter, filterAan,
+} from "./rijm.js?v=d332f227";
 
 const STAPPEN = [10, 20, 30, 50, 75, 100, 150, 200, 300, 500, 1000, 2000];
 const $ = (id) => document.getElementById(id);
@@ -355,77 +326,6 @@ const rijmGoot = gutter({
   lineMarkerChange: (u) => u.docChanged || u.selectionSet || u.transactions.some((t) => t.effects.some((e) => e.is(ververs))),
   initialSpacer: () => new Letter("A", false),
 });
-
-// ---------------------------------------------------------------- klemtoonpatroon (metrum)
-
-// Achter elke regel het klemtoonpatroon (regelGrepen in rijm.js): ● klemtoon, ○ kan allebei
-// (bijklemtoon, functiewoord), · geen, per woord een groepje. Met een metrum ook hoe de regel erop
-// past (pasOp): een afwijking in de accentkleur, en het aantal heffingen of het verschil in
-// lettergrepen met de voorbeeldregel. Alleen een aanwijzing, geen fout.
-const metrumKeuze = () => $("metrum").value;
-const eigenKeuze = () => $("eigen").value;
-class Patroon extends WidgetType {
-  constructor(sleutel, delen, tal, titel) { super(); this.sleutel = sleutel; this.delen = delen; this.tal = tal; this.titel = titel; }
-  eq(o) { return o.sleutel === this.sleutel; }
-  toDOM() {
-    const s = el("span", "patroonregel");
-    s.title = this.titel;
-    s.setAttribute("aria-hidden", "true");
-    for (const woord of this.delen) {
-      const w = el("span", "w");
-      for (const [t, afw] of woord) w.append(afw ? el("span", "afw", t) : t);
-      s.append(w);
-    }
-    if (this.tal) s.append(el("span", "tal", this.tal));
-    return s;
-  }
-  ignoreEvent() { return false; }
-}
-function patroonVan(state, i, tekst) {
-  const grepen = regelGrepen(tekst);
-  if (!grepen.length) return null;
-  const keuze = metrumKeuze(), a = analyse(state);
-  const metrum = keuze === "patroon" ? null : metrumVoor(a, i, keuze, eigenKeuze());
-  const p = metrum ? pasOp(tekst, metrum, grepen) : null;
-  const delen = [];
-  grepen.forEach((g, k) => {
-    if (!k || grepen[k - 1].woord !== g.woord) delen.push([]);
-    delen.at(-1).push([TEKEN[g.soort], p?.afwijkingen.has(k)]);
-  });
-  let tal = "", titel = "Klemtoon per lettergreep: ● klemtoon, ○ kan allebei (bijklemtoon of functiewoord), · geen";
-  if (p) {
-    const woorden = woordenLijst(tekst);
-    const afw = [...p.afwijkingen].map((k) => `${woorden[grepen[k].woord]} (${grepen[k].soort === "H" || grepen[k].soort === "S" ? "klemtoon in een daling" : "geen klemtoon op een heffing"})`);
-    if (keuze === "couplet") {
-      const v = voorbeeldRegel(a, i), verschil = grepen.length - regelGrepen(a.regels[v]).length;
-      tal = verschil ? (verschil > 0 ? `+${verschil}` : `−${-verschil}`) : "";
-      titel = `Zoals regel ${v + 1}: ${metrum}` + (verschil ? `, ${Math.abs(verschil)} lettergre${Math.abs(verschil) === 1 ? "ep" : "pen"} ${verschil > 0 ? "meer" : "minder"}` : "");
-    } else {
-      tal = String(p.heffingen);
-      titel = `${METRA[keuze]?.naam ?? "eigen patroon"}: ${p.heffingen} heffing${p.heffingen === 1 ? "" : "en"} (${p.sjabloon})`;
-    }
-    if (afw.length) titel += `\nwijkt af bij: ${afw.join(", ")}`;
-  }
-  return new Patroon(delen.flat().map(([t, a]) => t + (a ? "!" : "")).join("") + "|" + tal + "|" + titel, delen, tal, titel);
-}
-const woordenLijst = (tekst) => woordenVan(tekst).map((x) => tekst.slice(x.van, x.tot));
-function patroonDecoraties(view) {
-  if (!db || !metrumKeuze()) return Decoration.none;
-  const uit = [];
-  for (let n = 1; n <= view.state.doc.lines; n++) {
-    const regel = view.state.doc.line(n);
-    let w = null;
-    try { w = patroonVan(view.state, n - 1, regel.text); } catch (fout) { console.error("patroon", n, fout); }
-    if (w) uit.push(Decoration.widget({ widget: w, side: 1 }).range(regel.to));
-  }
-  return Decoration.set(uit);
-}
-const patroonLaag = ViewPlugin.fromClass(class {
-  constructor(view) { this.decorations = patroonDecoraties(view); }
-  update(u) {
-    if (u.docChanged || u.transactions.some((t) => t.effects.some((e) => e.is(ververs)))) this.decorations = patroonDecoraties(u.view);
-  }
-}, { decorations: (v) => v.decorations });
 
 // ---------------------------------------------------------------- paneel
 
@@ -531,7 +431,6 @@ function toonSynoniemen(doel, regel, partnerRegel = null) {
 function tekenPaneel() {
   $("max").textContent = aantal;
   if (!db) return;
-  volgMaat();
   const paneel = $("paneel");
   paneel.replaceChildren();
   const gebruikt = new Set((view.state.doc.toString().toLowerCase().match(/\p{L}[\p{L}'’-]*/gu) || []));
@@ -636,7 +535,6 @@ const view = new EditorView({
       highlightActiveLine(),
       EditorView.contentAttributes.of({ spellcheck: "false", autocorrect: "off", autocapitalize: "off" }),
       rijmGoot,
-      patroonLaag,
       EditorView.updateListener.of((u) => {
         if (u.docChanged) bewaard.schrijf("tekst", u.state.doc.toString());
         // Cursor verplaatst (klik of pijltjes), niet getypt: dan telt het woord waarin de cursor staat.
@@ -794,35 +692,18 @@ $("schema").addEventListener("change", () => {
   view.dispatch({ effects: ververs.of(null) });
   view.focus();
 });
-// Metrum: bewaard zoals het schema; bij "eigen…" een tekstveld voor het patroon.
-$("metrum").value = bewaard.lees("metrum", "");
-$("eigen").value = bewaard.lees("eigen", "");
-function zetMetrumknoppen() {
-  $("eigen").hidden = metrumKeuze() !== "eigen";
-  $("filter").querySelector('[data-soort="maat"]').hidden = !metrumKeuze() || metrumKeuze() === "patroon";
-  $("maat").classList.toggle("aan", maatAan());
-}
-$("metrum").addEventListener("change", () => {
-  bewaard.schrijf("metrum", metrumKeuze());
-  zetMetrumknoppen();
-  if (metrumKeuze() === "eigen") $("eigen").focus(); else view.focus();
-  view.dispatch({ effects: ververs.of(null) });
-});
-$("eigen").addEventListener("input", () => { bewaard.schrijf("eigen", eigenKeuze()); view.dispatch({ effects: ververs.of(null) }); });
-$("eigen").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); view.focus(); } });
 function zetAantal(n) { aantal = n; bewaard.schrijf("aantal", n); tekenPaneel(); }
 
 // Filter op lettergrepen en klemtoon (zetFilter in rijm.js). Een knop aan zetten, nog eens = uit;
 // ook met ⌥1-⌥5 (lettergrepen), ⌥⇧1-⌥⇧4 (klemtoon) en ⌥0 (allebei uit), ook terwijl je typt. Blijft
 // bewaard tot je hem uitzet.
 function zetFilterknoppen() {
-  for (const b of $("filter").querySelectorAll("button[data-n]")) {
+  for (const b of $("filter").querySelectorAll("button")) {
     const soort = b.parentElement.dataset.soort;
     b.classList.toggle("aan", filter[soort] === Number(b.dataset.n));
   }
 }
 function wijzigFilter(soort, n) {
-  if (maatAan()) { zetMaat(false); zetFilter(handFilter()); }  // zelf kiezen zet "volgens metrum" uit
   const nieuw = { ...filter };
   if (soort) nieuw[soort] = nieuw[soort] === n ? null : n;
   else nieuw.lettergrepen = nieuw.klemtoon = null;
@@ -831,31 +712,10 @@ function wijzigFilter(soort, n) {
   zetFilterknoppen();
   planPaneel();
 }
-// Volgens metrum (stap 4 van het plan): het filter volgt wat het metrum van het rijmwoord vraagt
-// (maatVoorRijmwoord in rijm.js), bij elke stap van de cursor opnieuw; het eigen filter blijft
-// bewaard en komt terug als je het uitzet. Alleen met een metrum.
-function handFilter() { try { return JSON.parse(bewaard.lees("filter", "{}")); } catch { return {}; } }
-const maatAan = () => bewaard.lees("maat", "") === "1" && !!metrumKeuze() && metrumKeuze() !== "patroon";
-function zetMaat(aan) {
-  bewaard.schrijf("maat", aan ? "1" : "");
-  if (!aan) zetFilter(handFilter());
-  zetMetrumknoppen();
-  zetFilterknoppen();
-  planPaneel();
-}
-function volgMaat() {
-  if (!maatAan() || !db) return;
-  const m = maatVoorRijmwoord(analyse(view.state), keuze(), metrumKeuze(), eigenKeuze());
-  zetFilter(m ?? {});
-  zetFilterknoppen();
-}
-zetFilter(handFilter());
+try { zetFilter(JSON.parse(bewaard.lees("filter", "{}"))); } catch { zetFilter({}); }
 zetFilterknoppen();
-zetMetrumknoppen();
-$("maat").addEventListener("mousedown", (e) => e.preventDefault());
-$("maat").addEventListener("click", () => zetMaat(!maatAan()));
 const alt = isMac ? "⌥" : "Alt+";
-for (const b of $("filter").querySelectorAll("button[data-n]")) {
+for (const b of $("filter").querySelectorAll("button")) {
   const soort = b.parentElement.dataset.soort, n = Number(b.dataset.n);
   b.title = soort === "lettergrepen"
     ? `Alleen woorden met ${n === 5 ? "5 of meer lettergrepen" : n === 1 ? "1 lettergreep" : `${n} lettergrepen`} (${alt}${n})`
@@ -866,9 +726,6 @@ for (const b of $("filter").querySelectorAll("button[data-n]")) {
 }
 $("filter").title = `${alt}0 zet het filter uit`;
 window.addEventListener("keydown", (e) => {
-  if (e.code === "KeyM" && e.altKey && !e.metaKey && !e.ctrlKey && metrumKeuze() && metrumKeuze() !== "patroon") {
-    e.preventDefault(); e.stopPropagation(); zetMaat(!maatAan()); return;
-  }
   const m = e.code.match(/^Digit(\d)$/);
   if (!m || !e.altKey || e.metaKey || e.ctrlKey) return;
   e.preventDefault();
