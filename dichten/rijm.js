@@ -301,11 +301,13 @@ const HERHAAL = /\s*(?:[([]\s*(?:\d+\s*[x×]|[x×]\s*\d+|bis)\s*[)\]]|\d+[x×]|[
 // Een ad-lib of echo tussen haakjes achter de regel (backing vocals) ook niet: ik ben de baas (yeah),
 // alleen (alleen). Alleen als er daarvoor nog een woord staat; een regel als (oh oh) blijft een regel.
 const ADLIB = /(?<=[\p{L}\p{N}].*?)\s*\([^()]*\)[\s\p{P}]*$/u;
-export function rijmdeel(regel) {
+// De woorden van een regel zoals je ze zingt, als { w, van, tot }: zonder herhaalteken en ad-lib aan
+// het eind, getallen uitgeschreven, klemtoontekens en uitrekking weg (zie rijmdeel).
+export function woordenVan(regel) {
   for (let kaal; (kaal = regel.replace(HERHAAL, "").replace(ADLIB, "")) !== regel;) regel = kaal; // ook (2x) (yeah)
   // Een getal met rangtelwoorduitgang (1e, 2de, 21ste) hoort erbij; <3 is een hartje, geen getal.
   // ie met een streepje aan het werkwoord vast (daar gaat-ie, zei-ie) is het onbeklemtoonde ie.
-  const w = [...regel.matchAll(/['’]?\p{L}[\p{L}\p{M}'’-]*|(?<![<\d])['’]?\d+(?:[.,:/]\d+)*(?:%|(?:ste|de|e)(?!\p{L}))?/gu)].flatMap((m) => {
+  return [...regel.matchAll(/['’]?\p{L}[\p{L}\p{M}'’-]*|(?<![<\d])['’]?\d+(?:[.,:/]\d+)*(?:%|(?:ste|de|e)(?!\p{L}))?/gu)].flatMap((m) => {
     const ruw = m[0];
     if (/\d/.test(ruw)) return { w: getalWoord(ruw.replace(/^['’]/, "")), van: m.index, tot: m.index + ruw.length };
     const achter = ruw.length - ruw.replace(/['’-]+$/, "").length;
@@ -315,6 +317,9 @@ export function rijmdeel(regel) {
     if (ie && db && klankVan(ie[1])) return [{ w: ie[1], van: m.index + voor, tot: m.index + voor + ie[1].length }, { w: "ie" }];
     return { w: zonderRek(zonderKlemtoon(woord)), van: m.index + voor, tot: m.index + ruw.length - achter };
   }).filter((x) => x.w);
+}
+export function rijmdeel(regel) {
+  const w = woordenVan(regel);
   const staart = [];
   const los = () => { while (w.length > 1 && LOS.has(w[w.length - 1].w)) staart.unshift(w.pop().w); };
   los();
@@ -656,4 +661,226 @@ export function vervangRijmwoord(tekst, w) {
   const d = rijmdeel(tekst);
   if (!d || /\s$/.test(tekst)) return { van: tekst.length, tot: tekst.length, invoeg: w };
   return { van: d.van, tot: d.tot, invoeg: /^\p{Lu}/u.test(tekst.slice(d.van)) ? w[0].toUpperCase() + w.slice(1) : w };
+}
+
+// ---------------------------------------------------------------- metrum
+
+// Het klemtoonpatroon van een regel en hoe hij past op een metrum (plan in AGENTS.md, "Klemtoonpatroon
+// per regel"). Per lettergreep een soort:
+//   H  hoofdklemtoon van een woord van meer lettergrepen (onBEkend): altijd beklemtoond
+//   S  een sterk woord van één lettergreep (nacht, loop, goed): meestal beklemtoond
+//   B  kan allebei: een bijklemtoon (zonsonderGANG) of een functiewoord (ik, in, en, hebben; nadruk)
+//   Z  een zwak woordje (de, het, een, je): vrijwel nooit beklemtoond
+//   O  een onbeklemtoonde lettergreep van een woord van meer lettergrepen (ONbekend: on, kend)
+// In de pagina: H en S ●, B ○, Z en O ·.
+export const TEKEN = { H: "●", S: "●", B: "○", Z: "·", O: "·" };
+
+// Lettergrepen uit de spelling, in Nederlandse klinkereenheden (zoals lettergrepen_spelling in
+// wiktionary_rijm.py): een lange klinker of tweeklank is één lettergreep, een trema begint een nieuwe.
+const KERN = /eeuw|ieuw|ieu(?![rsz])|eau|aai|ooi|oei|aa|ee|oo|uu|ie|oe|eu|ei|ij|ui|ou|au|ai|oi|ae|[aeo]y|é[eé]|[aeiouyéèêáóúàâ]/g;
+export const spellingGrepen = (w) => {
+  const x = w.toLowerCase().replace(/[ëïüöä]/g, (c) => "-" + c.normalize("NFD")[0])
+    .replace(/que(?=s?$)|qu|^y(?=[aeiou])|(?<=[tsc])i(?=[aou])|i(?=è)/g, "k");
+  return (x.match(KERN) || []).length;
+};
+const klankGrepen = (k) => (k.match(/[aeiouyøɑɛɪɔʏœəæ]+/g) || []).length;
+const ONBEKLEMTOOND_VOOR = /^(be|ge|ver|ont|her|er)(?=[^aeiou])/;
+
+// Het patroon van één woord: { grepen: [hoofd, bij, ...] als "●", "○" of "·" per lettergreep, bron }.
+// bron: woord (database: klemtoon en bijklemtonen), naam (tabel naam: de klemtoon waar de rijmklank
+// begint), delen (een samenstelling die niet in de database staat: gitaar|held, tandarts|dekking; de
+// klemtoon van het eerste deel, het laatste deel krijgt een bijklemtoon), spelling (onbekend: de
+// klemtoon vooraan, na be-, ge-, ver-, ont-, her-, er- op de tweede lettergreep).
+const vanDatabase = (w) => rijen("SELECT lettergrepen, klemtoon, bijklemtonen FROM woord WHERE woord = ? AND lettergrepen IS NOT NULL", [w])[0];
+const grepenVan = (n, k, bij) => {
+  const b = new Set(String(bij ?? "").split(" ").filter(Boolean).map(Number));
+  return Array.from({ length: n }, (_, i) => (i + 1 === k ? "●" : b.has(i + 1) ? "○" : "·"));
+};
+export const woordPatroon = (w) => onthoud("patroon", w, () => {
+  const r = vanDatabase(w);
+  if (r) return { grepen: grepenVan(r[0], r[1] ?? 1, r[2]), bron: "woord" };
+  const nk = naamKlank(w), n = Math.max(1, spellingGrepen(w));
+  if (nk) return { grepen: grepenVan(n, Math.max(1, n - klankGrepen(nk) + 1)), bron: "naam" };
+  // Een samenstelling: het langste laatste deel (minstens 3 letters) met een bekend eerste deel,
+  // eventueel met tussen-s, -e- of -en- (levens|lust, kinder|lied).
+  for (let i = 2; i <= w.length - 3; i++) {
+    const kop = w.slice(0, i), staart = vanDatabase(w.slice(i));
+    if (!staart) continue;
+    const eerst = [kop, kop.replace(/(s|e|en|er)$/, "")].map(vanDatabase).find(Boolean);
+    if (!eerst) continue;
+    const nk1 = spellingGrepen(kop), a = grepenVan(eerst[0], eerst[1] ?? 1, eerst[2]);
+    const voor = nk1 > a.length ? [...a, ...Array(nk1 - a.length).fill("·")] : a.slice(0, nk1);
+    const achter = grepenVan(staart[0], staart[1] ?? 1, staart[2]).map((g) => (g === "●" ? "○" : g));
+    return { grepen: [...voor, ...achter], bron: "delen" };
+  }
+  const k = ONBEKLEMTOOND_VOOR.test(w) && n > 1 ? 2 : 1;
+  return { grepen: grepenVan(n, k), bron: "spelling" };
+});
+
+// De lettergrepen van een regel (of een deel ervan) als [{ soort, woord }], woord = index in
+// woordenVan. Een woord van één lettergreep krijgt zijn soort uit nadruk; bij een functiewoord van
+// meer lettergrepen (deze, tegen, hebben, omdat) is de klemtoon B.
+export function regelGrepen(regel) {
+  const uit = [];
+  woordenVan(regel).forEach(({ w }, i) => {
+    const g = woordPatroon(w).grepen, nd = nadruk(w);
+    if (g.length === 1) uit.push({ soort: nd === "zwak" ? "Z" : nd === "beide" ? "B" : g[0] === "·" ? "Z" : "S", woord: i });
+    else g.forEach((t) => uit.push({ soort: t === "●" ? (nd === "sterk" ? "H" : "B") : t === "○" ? "B" : "O", woord: i }));
+  });
+  return uit;
+}
+
+// De metra: een voet die zich herhaalt (jambe ·●), of een vaste reeks voeten met keuzes (de
+// dactylische hexameter: vijf keer ●·· of een spondee ●● en dan ●● of ●·). × is vrij (beklemtoond of
+// niet): de tweede lettergreep van een spondee, zodat die als één heffing telt.
+export const METRA = {
+  jambe: { naam: "jambe", voet: "·●" },
+  trochee: { naam: "trochee", voet: "●·" },
+  dactylus: { naam: "dactylus", voet: "●··" },
+  anapest: { naam: "anapest", voet: "··●" },
+  amfibrachys: { naam: "amfibrachys", voet: "·●·" },
+  hexameter: { naam: "dactylische hexameter", voeten: [...Array(5).fill(["●··", "●×"]), ["●×"]] },
+};
+// Een eigen patroon: ●, -, —, x, X, / of ' = beklemtoond; ·, ., u, ˘, ∪, v of - = onbeklemtoond;
+// ×, ? of * = vrij. Spaties tellen niet. Geeft null als er niets bruikbaars in staat.
+export function eigenPatroon(tekst) {
+  const t = [...(tekst || "").replace(/\s/g, "")].map((c) => ("●—/'xX".includes(c) ? "●" : "·.u˘∪vU".includes(c) ? "·" : "×?*".includes(c) ? "×" : c === "-" ? "●" : null));
+  return t.length && t.every(Boolean) ? t.join("") : null;
+}
+
+// Kosten van een lettergreep op een plek van het metrum (● heffing, · daling, × vrij). Een
+// hoofdklemtoon in een daling is een echte afwijking (1), een sterk woordje in een daling of een
+// onbeklemtoonde lettergreep op een heffing een lichte (0,5): dat zingt meestal goed (de WIND waait
+// DOOR het RIET, ver-GA-de-RING) en telt alleen mee bij het kiezen, de pagina toont het niet. Een lettergreep
+// meer of minder in een daling kost 0,4 (ik LOOP al-LEEN door de NACHT is een jambe met een dubbele
+// daling); een heffing meer of minder 1,5.
+const KOST = { "●": { H: 0, S: 0, B: 0, Z: 0.5, O: 0.5 }, "·": { H: 1, S: 0.5, B: 0, Z: 0, O: 0 }, "×": { H: 0, S: 0, B: 0, Z: 0, O: 0 } };
+const EXTRA = { H: 1.5, S: 0.8, B: 0.4, Z: 0.4, O: 0.4 };
+const MIST = { "●": 1.5, "·": 0.4, "×": 0.4 };
+export const AFWIJKING = 0.6;
+
+// Uitlijnen van lettergrepen op een sjabloon (string van ●, ·, ×): kleinste kosten met overslaan en
+// invoegen. Geeft { kost, paren: [[greep, plek]] (greep of plek -1 = ingevoegd of overgeslagen) };
+// met prefix het beste begin (de lettergrepen tot een plek in het sjabloon, de rest open), en dan ook
+// plek: tot waar het sjabloon gebruikt is.
+function uitlijn(grepen, sjabloon, prefix = false) {
+  const n = grepen.length, m = sjabloon.length, D = [], V = [];
+  for (let i = 0; i <= n; i++) { D.push(new Float64Array(m + 1)); V.push(new Int8Array(m + 1)); }
+  for (let i = 1; i <= n; i++) { D[i][0] = D[i - 1][0] + EXTRA[grepen[i - 1].soort]; V[i][0] = 1; }
+  for (let j = 1; j <= m; j++) { D[0][j] = D[0][j - 1] + MIST[sjabloon[j - 1]]; V[0][j] = 2; }
+  for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++) {
+    const s = grepen[i - 1].soort, p = sjabloon[j - 1];
+    const a = D[i - 1][j - 1] + KOST[p][s], b = D[i - 1][j] + EXTRA[s], c = D[i][j - 1] + MIST[p];
+    if (a <= b && a <= c) { D[i][j] = a; V[i][j] = 0; } else if (b <= c) { D[i][j] = b; V[i][j] = 1; } else { D[i][j] = c; V[i][j] = 2; }
+  }
+  let j = m;
+  if (prefix) for (let k = 0; k <= m; k++) if (D[n][k] < D[n][j]) j = k;
+  const kost = D[n][j], plek = j, paren = [];
+  for (let i = n; i > 0 || j > 0;) {
+    const v = i === 0 ? 2 : j === 0 ? 1 : V[i][j];
+    if (v === 0) paren.unshift([--i, --j]); else if (v === 1) paren.unshift([--i, -1]); else paren.unshift([-1, --j]);
+  }
+  return { kost, paren, plek };
+}
+
+// De sjablonen van een metrum voor een regel van n lettergrepen. Een herhaalde voet: 1 tot genoeg
+// voeten, met aan het eind 0 tot 2 dalingen minder of 1 tot 2 meer (staand en slepend rijm), en
+// vooraan een daling minder (een jambe die met de heffing begint). Een eigen patroon of een regel om
+// op te lijken: precies dat.
+export function sjablonen(metrum, n) {
+  if (typeof metrum === "string") return [{ s: metrum, extra: 0 }];
+  if (metrum.voeten) {
+    let uit = [""];
+    for (const keuzes of metrum.voeten) uit = uit.flatMap((u) => keuzes.map((k) => u + k));
+    return uit.map((s) => ({ s, extra: 0 }));
+  }
+  const uit = [], v = metrum.voet;
+  for (let k = 1; k * v.length <= n + v.length + 2; k++) {
+    const basis = v.repeat(k);
+    for (const kop of [basis, basis.replace(/^·/, "")]) {
+      const romp = kop.replace(/·+$/, ""), dal = kop.length - romp.length;
+      for (let staart = 0; staart <= dal + 2; staart++)
+        uit.push({ s: romp + "·".repeat(staart), extra: (kop !== basis ? 0.2 : 0) + (staart > dal ? 0.05 : 0) });
+    }
+  }
+  return uit;
+}
+
+// Hoe een regel past op een metrum (een van METRA, of een sjabloon als string: een eigen patroon of
+// het patroon van een andere regel). Geeft { grepen, sjabloon, heffingen, afwijkingen: Set van
+// indexen in grepen, ingevoegd: aantal lettergrepen te veel in een daling, gemist: aantal
+// plekken in het sjabloon zonder lettergreep }, of null zonder lettergrepen.
+export function pasOp(regel, metrum, grepen = regelGrepen(regel)) {
+  if (!grepen.length || !metrum) return null;
+  let best = null;
+  for (const { s, extra } of sjablonen(metrum, grepen.length)) {
+    const u = uitlijn(grepen, s), kost = u.kost + extra;
+    if (!best || kost < best.kost - 1e-9) best = { ...u, kost, sjabloon: s };
+  }
+  const afwijkingen = new Set();
+  let ingevoegd = 0, gemist = 0;
+  for (const [g, p] of best.paren) {
+    if (g < 0) gemist++;
+    else if (p < 0) { ingevoegd++; if (EXTRA[grepen[g].soort] >= 0.8) afwijkingen.add(g); }
+    else if (KOST[best.sjabloon[p]][grepen[g].soort] >= AFWIJKING) afwijkingen.add(g);
+  }
+  return { grepen, sjabloon: best.sjabloon, heffingen: [...best.sjabloon].filter((c) => c === "●").length, afwijkingen, ingevoegd, gemist, kost: best.kost };
+}
+
+// Het patroon van een regel als sjabloon, om een andere regel op te laten lijken: H en S worden ●,
+// B ×, Z en O ·.
+export const alsSjabloon = (grepen) => grepen.map((g) => ("HS".includes(g.soort) ? "●" : g.soort === "B" ? "×" : "·")).join("");
+
+// De regel om op te lijken bij "zoals het eerste couplet": dezelfde regel in de eerste eerdere strofe
+// met evenveel regels (een refrein van 4 regels lijkt op het eerste blok van 4 regels), of -1.
+export function voorbeeldRegel(a, i) {
+  const p = a.plaats[i];
+  if (!p) return -1;
+  const lengte = (start) => { let n = 0; while (a.plaats[start + n]) n++; return n; };
+  const eigen = lengte(a.begin[i]);
+  for (let s = 0; s < a.begin[i]; s++)
+    if (a.plaats[s] === 1 && lengte(s) === eigen) return s + p - 1;
+  return -1;
+}
+
+// Het metrum van een regel: een van METRA, een eigen patroon (sjabloon), of bij "couplet" het patroon
+// van de voorbeeldregel. Geeft null als er niets is om op te passen.
+export function metrumVoor(a, i, keuze, eigen = "") {
+  if (keuze === "couplet") {
+    const v = voorbeeldRegel(a, i);
+    return v >= 0 && v !== i ? alsSjabloon(regelGrepen(a.regels[v])) || null : null;
+  }
+  if (keuze === "eigen") return eigenPatroon(eigen);
+  return METRA[keuze] ?? null;
+}
+
+// Wat het metrum van het rijmwoord vraagt, voor het filter (stap 4 van het plan): hoeveel
+// lettergrepen het nog mag hebben en waar de klemtoon valt, als { lettergrepen, klemtoon }, of null.
+// De regel moet even lang worden als zijn partner (of de voorbeeldregel, of anders de regel erboven
+// in de strofe); het begin van de regel wordt uitgelijnd op het sjabloon dat bij die regel past, en
+// het rijmwoord vult de plekken tot de woordjes erna (staart: ik voel me). De klemtoon van het
+// rijmwoord ligt op de laatste heffing in die plekken. Geen filter als er nog meer dan 4 lettergrepen
+// open zijn.
+export function maatVoorRijmwoord(a, keuze, metrumKeuze, eigen = "") {
+  // Eindigt de regel op een spatie, dan is er nog geen rijmwoord (zoals bij vervangRijmwoord).
+  const i = a.c.i, regel = a.regels[i] ?? "", d = /\s$/.test(regel) ? null : rijmdeel(regel);
+  const metrum = metrumVoor(a, i, metrumKeuze, eigen);
+  if (!metrum) return null;
+  const voorbeeld = metrumKeuze === "couplet" ? voorbeeldRegel(a, i) : (() => {
+    const j = partnerVan(a, keuze);
+    if (j >= 0 && !geenRegel(a.regels[j])) return j;
+    return i > 0 && a.plaats[i - 1] ? i - 1 : -1;
+  })();
+  if (voorbeeld < 0 || voorbeeld === i) return null;
+  const maat = pasOp(a.regels[voorbeeld], typeof metrum === "string" ? metrum : metrum);
+  if (!maat) return null;
+  const sjabloon = typeof metrum === "string" ? metrum : maat.sjabloon;
+  const begin = regelGrepen(d ? regel.slice(0, d.van) : regel);
+  const staart = d?.staart ? regelGrepen(d.staart) : [];
+  const plek = begin.length ? uitlijn(begin, sjabloon, true).plek : 0;
+  // Meer dan 4 lettergrepen: de regel is nog lang niet af, dan komen er eerst andere woorden (geen filter).
+  const tot = sjabloon.length - staart.length, n = tot - plek;
+  if (n < 1 || n > 4) return null;
+  const k = sjabloon.slice(plek, tot).lastIndexOf("●");
+  return k < 0 ? null : { lettergrepen: n, klemtoon: k + 1 };
 }
